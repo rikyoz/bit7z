@@ -47,7 +47,8 @@ class BufferQueue final {
         std::condition_variable mEmptyCondition;
         std::condition_variable mFullCondition;
         std::atomic_bool mFinished{ false };
-        std::atomic< std::uint64_t > mMemoryUsage;
+        // Note: guarded by mMutex; it only counts the queued buffers, all in memory at once, so it fits in a size_t.
+        std::size_t mMemoryUsage;
         std::uint64_t mMaxMemoryUsage;
 };
 
