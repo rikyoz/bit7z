@@ -10,6 +10,7 @@
 #ifndef OPTIONAL_HPP
 #define OPTIONAL_HPP
 
+#include <new>
 #include <utility>
 #include <type_traits>
 

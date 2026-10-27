@@ -13,6 +13,7 @@
 #include "bittypes.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <condition_variable>
 #include <queue>
 #include <mutex>

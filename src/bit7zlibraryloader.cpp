@@ -15,6 +15,8 @@
 #include "biterror.hpp"
 #include "bitexception.hpp"
 
+#include <new>
+
 namespace bit7z {
 
 Bit7zLibraryLoader::Bit7zLibraryLoader() noexcept : mEmpty{}, mLoaded{ false } {}
