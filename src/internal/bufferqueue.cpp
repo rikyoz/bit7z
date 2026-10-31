@@ -30,7 +30,7 @@ auto BufferQueue::pop() -> buffer_t {
         return {};
     }
     buffer_t value{ std::move( mQueue.front() ) };
-    mQueue.pop();
+    mQueue.pop_front();
     mMemoryUsage -= value.size();
     mFullCondition.notify_one();
     return value;
@@ -48,7 +48,7 @@ void BufferQueue::push( buffer_t&& item ) {
         }
     );
     mMemoryUsage += item.size();
-    mQueue.push( std::move( item ) );
+    mQueue.push_back( std::move( item ) );
     mEmptyCondition.notify_one();
 }
 

@@ -15,7 +15,7 @@
 #include <atomic>
 #include <cstddef>
 #include <condition_variable>
-#include <queue>
+#include <deque>
 #include <mutex>
 
 namespace bit7z {
@@ -43,7 +43,7 @@ class BufferQueue final {
         auto empty() const -> bool;
 
     private:
-        std::queue< buffer_t > mQueue;
+        std::deque< buffer_t > mQueue;
         mutable std::mutex mMutex;
         std::condition_variable mEmptyCondition;
         std::condition_variable mFullCondition;
