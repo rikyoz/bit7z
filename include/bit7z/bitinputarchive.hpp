@@ -737,12 +737,17 @@ class BitInputArchive {
         auto close() const noexcept -> HRESULT;
 
     private:
+        // Note: once the archive is opened, used only through inArchive().
         IInArchive* mInArchive;
         const BitInFormat* mDetectedFormat;
         const BitAbstractArchiveHandler& mArchiveHandler;
         tstring mArchivePath;
 
         explicit BitInputArchive( const BitAbstractArchiveHandler& handler, const BitArchiveItemOffset& nestedItem );
+
+        // The archive's handler, for every use of it once the archive is opened.
+        BIT7Z_NODISCARD
+        auto inArchive() const noexcept -> IInArchive*;
 
         BIT7Z_NODISCARD
         auto openArchiveStream(

@@ -312,7 +312,7 @@ auto BitInputArchive::detectedFormat() const noexcept -> const BitInFormat& {
 
 auto BitInputArchive::archiveProperty( BitProperty property ) const -> BitPropVariant {
     BitPropVariant archiveProperty;
-    const HRESULT res = mInArchive->GetArchiveProperty( static_cast< PROPID >( property ), &archiveProperty );
+    const HRESULT res = inArchive()->GetArchiveProperty( static_cast< PROPID >( property ), &archiveProperty );
     if ( res != S_OK ) {
         throw BitException( "Could not retrieve archive's " + to_string( property ), make_hresult_code( res ) );
     }
@@ -321,7 +321,7 @@ auto BitInputArchive::archiveProperty( BitProperty property ) const -> BitPropVa
 
 auto BitInputArchive::itemProperty( std::uint32_t index, BitProperty property ) const -> BitPropVariant {
     BitPropVariant itemProperty;
-    const HRESULT res = mInArchive->GetProperty( index, static_cast< PROPID >( property ), &itemProperty );
+    const HRESULT res = inArchive()->GetProperty( index, static_cast< PROPID >( property ), &itemProperty );
     if ( res != S_OK ) {
         throw BitException(
             "Could not retrieve " + to_string( property ) +
@@ -345,12 +345,12 @@ auto BitInputArchive::itemProperty( std::uint32_t index, BitProperty property ) 
 
 auto BitInputArchive::itemHasProperty( std::uint32_t index, BitProperty property ) const noexcept -> bool {
     BitPropVariant itemProperty;
-    return mInArchive->GetProperty( index, static_cast< PROPID >( property ), &itemProperty ) == S_OK;
+    return inArchive()->GetProperty( index, static_cast< PROPID >( property ), &itemProperty ) == S_OK;
 }
 
 auto BitInputArchive::itemsCount() const -> std::uint32_t {
     std::uint32_t itemsCount{};
-    const HRESULT res = mInArchive->GetNumberOfItems( &itemsCount );
+    const HRESULT res = inArchive()->GetNumberOfItems( &itemsCount );
     if ( res != S_OK ) {
         throw BitException( "Could not retrieve the number of items in the archive", make_hresult_code( res ) );
     }
@@ -389,7 +389,7 @@ BitInputArchive::BitInputArchive(
 
 auto BitInputArchive::initUpdatableArchive( IOutArchive** newArc ) const -> HRESULT {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    return mInArchive->QueryInterface( bit7z::IID_IOutArchive, reinterpret_cast< void** >( newArc ) );
+    return inArchive()->QueryInterface( bit7z::IID_IOutArchive, reinterpret_cast< void** >( newArc ) );
 }
 
 BitInputArchive::BitInputArchive( const BitAbstractArchiveHandler& handler, const BitArchiveItemOffset& nestedItem )
@@ -463,7 +463,7 @@ auto BitInputArchive::handler() const noexcept -> const BitAbstractArchiveHandle
 void BitInputArchive::useFormatProperty( const wchar_t* name, const BitPropVariant& property ) const {
     CMyComPtr< ISetProperties > setProperties;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-    HRESULT res = mInArchive->QueryInterface( bit7z::IID_ISetProperties, reinterpret_cast< void** >( &setProperties ) );
+    HRESULT res = inArchive()->QueryInterface( IID_ISetProperties, reinterpret_cast< void** >( &setProperties ) );
     if ( res != S_OK ) {
         throw BitException( "ISetProperties unsupported", make_hresult_code( res ) );
     }
@@ -806,7 +806,7 @@ void BitInputArchive::extractMatchingTo( buffer_t& outBuffer, const tregex& rege
 
 BitInputArchive::~BitInputArchive() {
     if ( mInArchive != nullptr ) {
-        mInArchive->Close();
+        inArchive()->Close();
         mInArchive->Release();
     }
 }
@@ -1104,7 +1104,7 @@ void BitInputArchive::openArchiveSeqStream( ISequentialInStream* inStream ) cons
     CMyComPtr< IArchiveOpenSeq > inSeqArchive{};
 
     // NOLINTNEXTLINE(*-pro-type-reinterpret-cast)
-    HRESULT res = mInArchive->QueryInterface( IID_IArchiveOpenSeq, reinterpret_cast< void** >( &inSeqArchive ) );
+    HRESULT res = inArchive()->QueryInterface( IID_IArchiveOpenSeq, reinterpret_cast< void** >( &inSeqArchive ) );
     if ( res != S_OK ) {
         // The format's handler doesn't implement IArchiveOpenSeq at all: a structural, permanent
         // limitation of the format, not a transient failure of this particular call, so it gets
@@ -1127,7 +1127,7 @@ auto BitInputArchive::getSubfileStream( std::uint32_t index ) const -> CMyComPtr
     CMyComPtr< IInArchiveGetStream > getStream;
 
     // NOLINTNEXTLINE(*-pro-type-reinterpret-cast)
-    HRESULT res = mInArchive->QueryInterface( IID_IInArchiveGetStream, reinterpret_cast< void** >( &getStream ) );
+    HRESULT res = inArchive()->QueryInterface( IID_IInArchiveGetStream, reinterpret_cast< void** >( &getStream ) );
     if ( res != S_OK ) {
         throw BitException{ "The archive format doesn't support subfile streams", make_hresult_code( res ) };
     }
@@ -1153,7 +1153,7 @@ void BitInputArchive::extractSequentially( BufferQueue& queue, std::uint32_t ind
 
 void BitInputArchive::extractArchive( ExtractCallback* callback, ExtractMode mode, BitIndicesView indices ) const {
     const auto numItems = indices.empty() ? std::numeric_limits< std::uint32_t >::max() : indices.size();
-    const HRESULT res = mInArchive->Extract( indices.data(), numItems, static_cast< std::int32_t >( mode ), callback );
+    const HRESULT res = inArchive()->Extract( indices.data(), numItems, static_cast< std::int32_t >( mode ), callback );
     /* Note: also if the extraction succeeded, as some formats' handlers ignore a callback's failure, going on
      * extracting: e.g., the AR, CramFS, FLV, Mach-O, and NSIS ones, reporting the total size; and the BZip2, XZ, and
      * Zstandard ones, reporting the progress once done. */
@@ -1186,8 +1186,12 @@ auto BitInputArchive::findInvalidIndex( BitIndicesView indices ) const -> BitInd
     );
 }
 
+auto BitInputArchive::inArchive() const noexcept -> IInArchive* {
+    return mInArchive;
+}
+
 auto BitInputArchive::close() const noexcept -> HRESULT {
-    return mInArchive->Close();
+    return inArchive()->Close();
 }
 
 void BitInputArchive::testArchive( BitIndicesView indices ) const {
