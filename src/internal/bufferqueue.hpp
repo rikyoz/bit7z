@@ -36,9 +36,17 @@ class BufferQueue final {
 
         auto pop() -> buffer_t;
 
-        void push( buffer_t&& item );
+        // Makes push() give up, waking it if it waits for room, and discards the data queued so far: the consumer won't
+        // pop anything anymore.
+        void cancel() noexcept;
+
+        // Pushes the given buffer, waiting for room if needed; returns false, pushing nothing, if the consumer
+        // cancelled (see cancel).
+        BIT7Z_NODISCARD auto push( buffer_t&& item ) -> bool;
 
         void notifyFinished();
+
+        BIT7Z_NODISCARD auto isCancelled() const noexcept -> bool;
 
         auto empty() const -> bool;
 
@@ -51,6 +59,8 @@ class BufferQueue final {
         // Note: guarded by mMutex; it only counts the queued buffers, all in memory at once, so it fits in a size_t.
         std::size_t mMemoryUsage;
         std::uint64_t mMaxMemoryUsage;
+        // Note: set under mMutex, so that push() can't miss the wake-up; atomic, so that isCancelled() locks nothing.
+        std::atomic_bool mCancelled{ false };
 };
 
 } // namespace bit7z

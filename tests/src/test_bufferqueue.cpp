@@ -43,10 +43,10 @@ TEST_CASE( "BufferQueue: push and pop preserve the pushed data and FIFO order", 
     const buffer_t first{ static_cast< byte_t >( 1 ), static_cast< byte_t >( 2 ), static_cast< byte_t >( 3 ) };
     const buffer_t second{ static_cast< byte_t >( 4 ), static_cast< byte_t >( 5 ) };
 
-    queue.push( buffer_t{ first } );
+    REQUIRE( queue.push( buffer_t{ first } ) );
     REQUIRE_FALSE( queue.empty() );
 
-    queue.push( buffer_t{ second } );
+    REQUIRE( queue.push( buffer_t{ second } ) );
 
     REQUIRE( queue.pop() == first );
     REQUIRE_FALSE( queue.empty() );
@@ -67,7 +67,7 @@ TEST_CASE( "BufferQueue: pop returns an empty buffer once finished after all ite
     BufferQueue queue{ 1024 };
 
     const buffer_t data{ static_cast< byte_t >( 1 ), static_cast< byte_t >( 2 ), static_cast< byte_t >( 3 ) };
-    queue.push( buffer_t{ data } );
+    REQUIRE( queue.push( buffer_t{ data } ) );
     REQUIRE( queue.pop() == data );
 
     queue.notifyFinished();
@@ -115,19 +115,19 @@ TEST_CASE(
     "BufferQueue: push waits while the queue already holds data and is over capacity",
     "[bufferqueue][threading]"
 ) {
-    // See the rationale in the "notifyFinished wakes a pop" test above for why this is
-    // heap-allocated rather than a stack variable.
+    // See the rationale in the "notifyFinished wakes a pop" test above for why the queue is heap-allocated.
     auto queue = std::make_unique< BufferQueue >( 10 ); // NOLINT(*-magic-numbers)
     // 9 of 10 bytes used; queue is non-empty.
-    queue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ); // NOLINT(*-magic-numbers)
+    REQUIRE( queue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ) ); // NOLINT(*-magic-numbers)
 
-    auto pushedPromise = std::make_shared< std::promise< void > >();
-    const auto pushedFuture = pushedPromise->get_future();
+    auto pushedPromise = std::make_shared< std::promise< bool > >();
+    auto pushedFuture = pushedPromise->get_future();
 
     std::thread producer( [ rawQueue = queue.get(), pushedPromise ]() -> void { // NOSONAR
         // Would bring usage to 18 > 10: must wait.
-        rawQueue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ); // NOLINT(*-magic-numbers)
-        pushedPromise->set_value();
+        pushedPromise->set_value(
+            rawQueue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ) // NOLINT(*-magic-numbers)
+        );
     } );
     // See the rationale in the "notifyFinished wakes a pop" test above: detaching avoids
     // std::terminate() on a still-joinable thread if push() deadlocks, and pushedPromise is
@@ -149,6 +149,7 @@ TEST_CASE(
         queue.release(); // NOLINT(*-unused-return-value)
     }
     REQUIRE( status == std::future_status::ready );
+    REQUIRE( pushedFuture.get() );
     REQUIRE_FALSE( queue->empty() );
 }
 
@@ -161,19 +162,17 @@ TEST_CASE(
     "BufferQueue: pushing a single oversized item on an empty queue does not deadlock",
     "[bufferqueue][regression][threading]"
 ) {
-    // See the rationale in the "notifyFinished wakes a pop" test above for why this is
-    // heap-allocated rather than a stack variable.
+    // See the rationale in the "notifyFinished wakes a pop" test above for why the queue is heap-allocated.
     auto queue = std::make_unique< BufferQueue >( 16 );
     // Far larger than the 16-byte capacity.
     buffer_t oversizedItem( 100, static_cast< byte_t >( 0 ) ); // NOLINT(*-magic-numbers)
 
-    auto pushCompleted = std::make_shared< std::promise< void > >();
-    const auto pushCompletedFuture = pushCompleted->get_future();
+    auto pushCompleted = std::make_shared< std::promise< bool > >();
+    auto pushCompletedFuture = pushCompleted->get_future();
 
     std::thread producer(
         [ rawQueue = queue.get(), item = std::move( oversizedItem ), pushCompleted ]() mutable -> void {
-            rawQueue->push( std::move( item ) );
-            pushCompleted->set_value();
+            pushCompleted->set_value( rawQueue->push( std::move( item ) ) );
         }
     );
     // Giving producer a wider scope instead of detaching would not help: if push() deadlocks,
@@ -194,8 +193,52 @@ TEST_CASE(
         queue.release(); // NOLINT(*-unused-return-value)
     }
     REQUIRE( status == std::future_status::ready );
+    REQUIRE( pushCompletedFuture.get() );
 
     const auto popped = queue->pop();
     REQUIRE( popped.size() == 100 );
     REQUIRE( queue->empty() );
+}
+
+TEST_CASE( "BufferQueue: push gives up once the consumer cancelled", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+    queue.cancel();
+
+    REQUIRE( queue.isCancelled() );
+    REQUIRE_FALSE( queue.push( buffer_t( 1, static_cast< byte_t >( 0 ) ) ) );
+    REQUIRE( queue.empty() );
+}
+
+// Regression test for the deadlock of a nested archive's reader released before reading a whole item: the
+// extraction filling the queue waited endlessly for space, while the reader's stream waited for the extraction to end.
+TEST_CASE( "BufferQueue: cancel wakes a push waiting for space", "[bufferqueue][regression][threading]" ) {
+    // See the rationale in the "notifyFinished wakes a pop" test above for why the queue is heap-allocated.
+    auto queue = std::make_unique< BufferQueue >( 10 ); // NOLINT(*-magic-numbers)
+    // 9 of 10 bytes used; queue is non-empty.
+    REQUIRE( queue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ) ); // NOLINT(*-magic-numbers)
+
+    auto pushedPromise = std::make_shared< std::promise< bool > >();
+    auto pushedFuture = pushedPromise->get_future();
+
+    std::thread producer( [ rawQueue = queue.get(), pushedPromise ]() -> void { // NOSONAR
+        // Would bring usage to 18 > 10: must wait, and nothing will ever be popped.
+        pushedPromise->set_value(
+            rawQueue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ) // NOLINT(*-magic-numbers)
+        );
+    } );
+    // See the rationale in the "notifyFinished wakes a pop" test above.
+    producer.detach(); // NOSONAR
+
+    REQUIRE( pushedFuture.wait_for( std::chrono::milliseconds( 300 ) ) == std::future_status::timeout );
+
+    queue->cancel();
+
+    const auto status = pushedFuture.wait_for( kWaitTimeout );
+    if ( status != std::future_status::ready ) {
+        // See the rationale in the "push waits while the queue already holds data" test above.
+        queue.release(); // NOLINT(*-unused-return-value)
+    }
+    REQUIRE( status == std::future_status::ready );
+    REQUIRE_FALSE( pushedFuture.get() ); // The push gave up, queuing nothing.
+    REQUIRE( queue->empty() ); // And the data queued before was discarded.
 }

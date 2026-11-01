@@ -36,7 +36,15 @@ auto BufferQueue::pop() -> buffer_t {
     return value;
 }
 
-void BufferQueue::push( buffer_t&& item ) {
+void BufferQueue::cancel() noexcept {
+    const std::lock_guard< std::mutex > lock( mMutex );
+    mCancelled = true;
+    mQueue.clear();
+    mMemoryUsage = 0;
+    mFullCondition.notify_all();
+}
+
+auto BufferQueue::push( buffer_t&& item ) -> bool {
     std::unique_lock< std::mutex > lock( mMutex );
     mFullCondition.wait(
         lock,
@@ -44,18 +52,27 @@ void BufferQueue::push( buffer_t&& item ) {
             // Also let a lone item through when the queue is empty, even if it alone exceeds
             // mMaxMemoryUsage: otherwise, with nothing queued for pop() to ever shrink
             // mMemoryUsage, the wait condition below would never become satisfiable again.
-            return mQueue.empty() || mMemoryUsage + item.size() < mMaxMemoryUsage;
+            // Likewise, a cancelled consumer won't pop anything anymore, so there is no room to wait for.
+            return mCancelled || mQueue.empty() || mMemoryUsage + item.size() < mMaxMemoryUsage;
         }
     );
+    if ( mCancelled ) {
+        return false;
+    }
     mMemoryUsage += item.size();
     mQueue.push_back( std::move( item ) );
     mEmptyCondition.notify_one();
+    return true;
 }
 
 void BufferQueue::notifyFinished() {
     const std::lock_guard< std::mutex > lock( mMutex );
     mFinished = true;
     mEmptyCondition.notify_one();
+}
+
+auto BufferQueue::isCancelled() const noexcept -> bool {
+    return mCancelled;
 }
 
 auto BufferQueue::empty() const -> bool {

@@ -56,11 +56,13 @@ set(
         src/test_cmultivolumeinstream.cpp
         src/test_cmultivolumeoutstream.cpp
         src/test_cpp26.cpp
+        src/test_csynchronizedoutstream.cpp
         src/test_cstdinstream.cpp
         src/test_cstdoutstream.cpp
         src/test_dateutil.cpp
         src/test_formatdetect.cpp
         src/test_fsutil.cpp
+        src/test_sequentialextractcallback.cpp
         src/test_util.cpp
         src/test_stringutil.cpp
         src/test_volumescache.cpp

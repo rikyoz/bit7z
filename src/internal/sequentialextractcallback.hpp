@@ -29,6 +29,12 @@ class SequentialExtractCallback final : public ExtractCallback {
 
         auto operator=( SequentialExtractCallback&& ) -> SequentialExtractCallback& = delete;
 
+        // IProgress: also stops the extraction once the consumer cancelled (see BufferQueue::cancel).
+        BIT7Z_STDMETHOD( SetCompleted, const UInt64* completeValue );
+
+        // ICompressProgressInfo: also stops the extraction once the consumer cancelled (see BufferQueue::cancel).
+        BIT7Z_STDMETHOD( SetRatioInfo, const UInt64* inSize, const UInt64* outSize );
+
         auto finishOperation( OperationResult operationResult ) -> HRESULT override;
 
         ~SequentialExtractCallback() override = default;

@@ -24,8 +24,16 @@
 #include <bit7z/bitnestedarchivereader.hpp>
 #include <bit7z/bittypes.hpp>
 
+#include <chrono>
+#include <cstddef>
+#include <exception>
+#include <future>
 #include <limits>
+#include <map>
+#include <memory>
 #include <stdexcept>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace bit7z;
@@ -945,4 +953,122 @@ TEST_CASE(
     // This behavior is similar to opening a non-nested archive with the wrong format.
     // Rather than throwing with the GZip handler's opaque S_FALSE value, we report a more specific error.
     REQUIRE_THROWS_CODE( nestedArchive.test(), BitFailureSource::InvalidArchive );
+}
+
+namespace {
+// A TAR archive holding the given items.
+auto tarOf( const Bit7zLibrary& lib, const std::map< tstring, buffer_t >& tarItems ) -> buffer_t {
+    BitArchiveWriter tarWriter{ lib, BitFormat::Tar };
+    for ( const auto& tarItem : tarItems ) {
+        tarWriter.addFile( tarItem.second, tarItem.first );
+    }
+    buffer_t tarBuffer;
+    tarWriter.compressTo( tarBuffer );
+    return tarBuffer;
+}
+
+// A ZIP archive storing, uncompressed, the bytes of a TAR archive holding the given items.
+auto zipOfTar(
+    const Bit7zLibrary& lib,
+    const std::map< tstring, buffer_t >& tarItems,
+    const tstring& zipPassword = {}
+) -> buffer_t {
+    const auto tarBuffer = tarOf( lib, tarItems );
+
+    BitArchiveWriter zipWriter{ lib, BitFormat::Zip };
+    zipWriter.setCompressionLevel( BitCompressionLevel::None );
+    if ( !zipPassword.empty() ) {
+        zipWriter.setPassword( zipPassword );
+    }
+    zipWriter.addFile( tarBuffer, BIT7Z_STRING( "nested.tar" ) );
+    buffer_t zipBuffer;
+    zipWriter.compressTo( zipBuffer );
+    return zipBuffer;
+}
+
+// Big enough for the smallest queue allowed (see BitNestedArchiveReader::setMaxMemoryUsage) to fill up.
+constexpr std::size_t kLargeItemSize = 8 * 1024 * 1024; // NOLINT(*-magic-numbers)
+
+// The items of a TAR archive, first.bin and second.bin, too big to fit in the smallest queue allowed.
+auto largeTarItems() -> std::map< tstring, buffer_t > {
+    return {
+        { BIT7Z_STRING( "first.bin" ), buffer_t( kLargeItemSize, static_cast< byte_t >( 1 ) ) },
+        { BIT7Z_STRING( "second.bin" ), buffer_t( kLargeItemSize, static_cast< byte_t >( 2 ) ) }
+    };
+}
+
+// A ZIP archive storing, uncompressed, the bytes of a TAR archive of the large items (see largeTarItems): having read
+// only the first item's header, most of the ZIP's item is left to extract.
+auto zipOfLargeTar( const Bit7zLibrary& lib ) -> buffer_t {
+    return zipOfTar( lib, largeTarItems() );
+}
+
+// Reasonable value: a passing test should take a second or so, while a regression never ends.
+constexpr auto kHangTimeout = std::chrono::seconds( 60 );
+
+/* Runs the given operation on a detached thread, passing it its own library, and returns the result or rethrows
+ * the exception. If a blocking regression is encountered, the test fails on timeout instead of becoming unresponsive.
+ * The thread retains ownership of the resources it uses (e.g., the library, as in the BufferQueue threading tests). */
+template< typename Operation >
+auto runDetached( Operation operation ) -> decltype( operation( std::declval< const Bit7zLibrary& >() ) ) {
+    using Result = decltype( operation( std::declval< const Bit7zLibrary& >() ) );
+    auto result = std::make_shared< std::promise< Result > >();
+    auto resultFuture = result->get_future();
+
+    std::thread worker( [ result, operation ]() -> void { // NOSONAR
+        try {
+            // The thread might survive the main test app, so we can't use sevenzipLib(), as it is destroyed on exit.
+            const Bit7zLibrary lib{ test::sevenzipLibPath() };
+            result->set_value( operation( lib ) );
+        } catch ( ... ) {
+            result->set_exception( std::current_exception() );
+        }
+    } );
+    worker.detach(); // NOSONAR
+
+    REQUIRE( resultFuture.wait_for( kHangTimeout ) == std::future_status::ready );
+    return resultFuture.get();
+}
+
+} // namespace
+
+/* Regression test: when a nested archive was only partially read (e.g., just an item's header), releasing it waited
+ * indefinitely for the parent archive's extraction, blocked by a full queue that was no longer being read.
+ * A nested archive is released when the reader is destroyed, and when it is opened again to read a previous item. */
+// NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE(
+    "BitNestedArchiveReader: Releasing a nested archive read in part doesn't wait for the parent archive's extraction",
+    "[bitnestedarchivereader][regression][threading]"
+) {
+    struct ReadResult {
+        tstring firstItemPath;
+        std::uint64_t queueSize;
+    };
+
+    const bool reopening = GENERATE( false, true );
+
+    DYNAMIC_SECTION( ( reopening ? "Opening the nested archive again" : "Destroying the reader" ) ) {
+        const auto result = runDetached( [ reopening ]( const Bit7zLibrary& lib ) -> ReadResult {
+            const auto zipBuffer = zipOfLargeTar( lib );
+            const BitArchiveReader parentArchive{ lib, zipBuffer, BitFormat::Zip };
+
+            ReadResult readResult{};
+            {
+                BitNestedArchiveReader nestedArchive{ lib, parentArchive, BitFormat::Tar };
+                // Note: raised to the smallest queue allowed, if that is bigger (checked below).
+                nestedArchive.setMaxMemoryUsage( kLargeItemSize / 2 );
+                readResult.queueSize = nestedArchive.maxMemoryUsage();
+                if ( reopening ) {
+                    // Reading a previous item's property afterward opens the nested archive again.
+                    static_cast< void >( nestedArchive.itemProperty( 1, BitProperty::Path ) );
+                }
+                // Reading only the first item's header leaves most of the parent archive's item to extract.
+                readResult.firstItemPath = nestedArchive.itemProperty( 0, BitProperty::Path ).getString();
+            }
+            return readResult;
+        } );
+        // A regression shows only if the data left to extract can't all fit in the queue, i.e., if an item can't.
+        REQUIRE( result.queueSize < kLargeItemSize );
+        REQUIRE( result.firstItemPath == BIT7Z_STRING( "first.bin" ) );
+    }
 }

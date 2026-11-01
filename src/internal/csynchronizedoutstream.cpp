@@ -35,13 +35,22 @@ STDMETHODIMP CSynchronizedOutStream::Write( const void* data, UInt32 size, UInt3
         return E_FAIL;
     }
 
+    if ( mBufferQueue.isCancelled() ) {
+        // Nothing will read the data anymore (see BufferQueue::cancel): the extraction stops, without even copying it.
+        return E_ABORT;
+    }
+
     const auto data_size = cpp26::saturating_cast< buffer_t::difference_type >( size );
     const auto* data_start = static_cast< const byte_t* >( data ); //-V2571
     const auto* data_end = std::next( data_start, data_size );
 
     try {
         buffer_t extractedData( data_start, data_end );
-        mBufferQueue.push( std::move( extractedData ) );
+        if ( !mBufferQueue.push( std::move( extractedData ) ) ) {
+            // Cancelled meanwhile, e.g., while waiting for room in the queue (see BufferQueue::cancel): the extraction
+            // stops.
+            return E_ABORT;
+        }
     } catch ( ... ) {
         return E_OUTOFMEMORY;
     }
