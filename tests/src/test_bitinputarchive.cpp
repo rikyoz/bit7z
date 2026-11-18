@@ -2456,10 +2456,13 @@ TEMPLATE_TEST_CASE(
             }
         }
 
-        SECTION( "Skipping all items extracts nothing" ) {
-            REQUIRE_NOTHROW( info.extractTo( bufferCallback, []( const BitArchiveItem& ) -> FilterResult {
-                return FilterResult::SkipItem;
-            } ) );
+        SECTION( "Skipping all items extracts nothing and throws" ) {
+            REQUIRE_THROWS_CODE(
+                info.extractTo( bufferCallback, []( const BitArchiveItem& ) -> FilterResult {
+                    return FilterResult::SkipItem;
+                } ),
+                BitError::NoMatchingItems
+            );
             REQUIRE( bufferMap.empty() );
         }
 

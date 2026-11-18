@@ -928,6 +928,9 @@ void BitInputArchive::extractTo( ItemBufferCallback callback, FilterCallback fil
         std::move( filterCallback )
     );
     extractArchive( extractCallback, ExtractMode::Extract );
+    if ( !extractCallback->extractionAttempted() ) {
+        throw BitException( "Cannot extract items", make_error_code( BitError::NoMatchingItems ) );
+    }
 }
 
 void BitInputArchive::extractTo( BufferCallback callback, BitIndicesView indices ) const {
