@@ -21,9 +21,9 @@
 
 namespace bit7z {
 template< typename T >
-using is_movable = cpp17::bool_constant<
-    std::is_move_constructible< T >::value &&
-    std::is_nothrow_move_constructible< T >::value
+using is_nothrow_optional_move_assignable = cpp17::bool_constant<
+    std::is_nothrow_move_assignable<T>::value &&
+    std::is_nothrow_move_constructible<T>::value
 >;
 
 struct nullopt_t {
@@ -171,7 +171,9 @@ class Optional final : OptionalBase< T > {
             return *this;
         }
 
-        auto operator=( Optional&& other ) noexcept( is_movable< T >::value ) -> Optional& { // NOSONAR
+        auto operator=(
+            Optional&& other
+        ) noexcept( is_nothrow_optional_move_assignable< T >::value ) -> Optional& { // NOSONAR
             if ( this != &other ) {
                 if ( !other.mEngaged ) {
                     reset();
