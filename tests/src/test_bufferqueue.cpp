@@ -200,11 +200,11 @@ TEST_CASE(
     REQUIRE( queue->empty() );
 }
 
-TEST_CASE( "BufferQueue: push gives up once the consumer cancelled", "[bufferqueue]" ) {
+TEST_CASE( "BufferQueue: push gives up once the consumer canceled", "[bufferqueue]" ) {
     BufferQueue queue{ 1024 };
     queue.cancel();
 
-    REQUIRE( queue.isCancelled() );
+    REQUIRE( queue.isCanceled() );
     REQUIRE_FALSE( queue.push( buffer_t( 1, static_cast< byte_t >( 0 ) ) ) );
     REQUIRE( queue.empty() );
 }

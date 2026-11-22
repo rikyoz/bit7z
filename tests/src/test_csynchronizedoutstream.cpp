@@ -23,7 +23,7 @@ using bit7z::BufferQueue;
 using bit7z::CSynchronizedOutStream;
 
 TEST_CASE(
-    "CSynchronizedOutStream: Writing stops the extraction once the queue was cancelled",
+    "CSynchronizedOutStream: Writing stops the extraction once the queue was canceled",
     "[csynchronizedoutstream]"
 ) {
     BufferQueue queue{ 1024 }; // NOLINT(*-magic-numbers)

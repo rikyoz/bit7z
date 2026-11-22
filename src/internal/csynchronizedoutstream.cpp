@@ -35,7 +35,7 @@ STDMETHODIMP CSynchronizedOutStream::Write( const void* data, UInt32 size, UInt3
         return E_FAIL;
     }
 
-    if ( mBufferQueue.isCancelled() ) {
+    if ( mBufferQueue.isCanceled() ) {
         // Nothing will read the data anymore (see BufferQueue::cancel): the extraction stops, without even copying it.
         return E_ABORT;
     }
@@ -47,8 +47,7 @@ STDMETHODIMP CSynchronizedOutStream::Write( const void* data, UInt32 size, UInt3
     try {
         buffer_t extractedData( data_start, data_end );
         if ( !mBufferQueue.push( std::move( extractedData ) ) ) {
-            // Cancelled meanwhile, e.g., while waiting for room in the queue (see BufferQueue::cancel): the extraction
-            // stops.
+            // Canceled, e.g., while waiting for room in the queue (see BufferQueue::cancel): the extraction stops.
             return E_ABORT;
         }
     } catch ( ... ) {

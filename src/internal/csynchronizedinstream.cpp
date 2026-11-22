@@ -37,7 +37,7 @@ CSynchronizedInStream::CSynchronizedInStream(
 CSynchronizedInStream::~CSynchronizedInStream() {
     /* Note: the nested archive releases the stream once the reader is destroyed or opens it again, possibly before
      * reading the whole item (e.g., its first item's properties only). The extraction may then be waiting for room in
-     * a full queue nobody pops anymore, so joining it would wait forever: cancelling makes it stop at its next write or
+     * a full queue nobody pops anymore, so joining it would wait forever: canceling makes it stop at its next write or
      * progress report instead. */
     mBufferQueue.cancel();
     if ( mExtractorThread.joinable() ) {

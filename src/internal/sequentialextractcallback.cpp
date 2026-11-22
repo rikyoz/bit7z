@@ -32,7 +32,7 @@ STDMETHODIMP SequentialExtractCallback::SetCompleted( const UInt64* completeValu
     /* Note: the consumer won't read anything anymore: the extraction stops at its next progress report, rather than
      * decoding up to its next write (see CSynchronizedOutStream::Write), which the consumer's stream waits for (see
      * CSynchronizedInStream's destructor). The parent archive's progress callback isn't called anymore, either. */
-    if ( mBufferQueue.isCancelled() ) {
+    if ( mBufferQueue.isCanceled() ) {
         return E_ABORT;
     }
     return ExtractCallback::SetCompleted( completeValue );
@@ -41,7 +41,7 @@ STDMETHODIMP SequentialExtractCallback::SetCompleted( const UInt64* completeValu
 COM_DECLSPEC_NOTHROW
 STDMETHODIMP SequentialExtractCallback::SetRatioInfo( const UInt64* inSize, const UInt64* outSize ) noexcept {
     // Note: stops the extraction, as SetCompleted does, without calling the parent archive's ratio callback.
-    if ( mBufferQueue.isCancelled() ) {
+    if ( mBufferQueue.isCanceled() ) {
         return E_ABORT;
     }
     return ExtractCallback::SetRatioInfo( inSize, outSize );

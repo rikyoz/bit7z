@@ -30,7 +30,7 @@ using namespace bit7z;
 
 // NOLINTNEXTLINE(*-err58-cpp)
 TEST_CASE(
-    "SequentialExtractCallback: A progress report stops the extraction once the consumer cancelled",
+    "SequentialExtractCallback: A progress report stops the extraction once the consumer canceled",
     "[sequentialextractcallback]"
 ) {
     const Bit7zLibrary& lib = test::sevenzipLib();
