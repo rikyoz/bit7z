@@ -36,6 +36,10 @@ namespace bit7z {
  * answered entirely from a result already cached by a prior successful call (e.g., itemsCount()
  * once it has been computed once): since that touches no shared state, it is always safe to call,
  * including reentrantly.
+ *
+ * @note The parent archive must not be used while a BitNestedArchiveReader of it exists: it may still be
+ * extracting the nested archive's item in the background. Destroying the reader stops that extraction and waits
+ * for it to end.
  */
 class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
     public:
