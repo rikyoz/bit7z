@@ -13,6 +13,7 @@
 #include "bufferqueue.hpp"
 
 #include <algorithm>
+#include <utility> // For std::move
 
 namespace bit7z {
 
@@ -49,10 +50,11 @@ auto BufferQueue::push( buffer_t&& item ) -> bool {
     mFullCondition.wait(
         lock,
         [ this, &item ]() -> bool {
-            // Also let a lone item through when the queue is empty, even if it alone exceeds
-            // mMaxMemoryUsage: otherwise, with nothing queued for pop() to ever shrink
-            // mMemoryUsage, the wait condition below would never become satisfiable again.
-            // Likewise, a canceled consumer won't pop anything anymore, so there is no room to wait for.
+            // Do not wait if one of these conditions is true:
+            // - The consumer canceled the queue. The consumer will not pop more buffers to make space.
+            // - The queue is empty. The last condition is always false for a buffer with a size of mMaxMemoryUsage
+            //   or more. Without this condition, push() waits forever for this buffer.
+            // - The queue has space for the buffer.
             return mCanceled || mQueue.empty() || mMemoryUsage + item.size() < mMaxMemoryUsage;
         }
     );
