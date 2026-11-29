@@ -2942,6 +2942,34 @@ TEST_CASE(
 }
 
 // NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE( "BitInputArchive: Reading a subfile for which the archive handler gives no stream", "[bitinputarchive]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "valid" };
+
+    // In valid.ntfs.img, the $FILE_NAME attribute of $Quota (MFT record 24) has a wrong parent sequence number:
+    // the number does not match the sequence number of the parent folder $Extend (MFT record 11).
+    // Because of this, the Ntfs handler puts $Quota in a virtual [LOST] folder.
+    // For a virtual folder, the GetStream method of the handler returns S_OK, but it gives no stream.
+    // All the supported 7-Zip versions have this behavior.
+    const Bit7zLibrary lib{ test::sevenzipLibPath() };
+    const BitArchiveReader ntfsArchive( lib, BIT7Z_STRING( "valid.ntfs.img" ), BitFormat::Ntfs );
+
+    const auto lostFolder = ntfsArchive.find( BIT7Z_STRING( "[LOST]" ) );
+    REQUIRE( lostFolder != ntfsArchive.cend() );
+    REQUIRE( lostFolder->isDir() );
+
+    REQUIRE_THROWS_MATCHES(
+        BitArchiveReader( lib, ntfsArchive, lostFolder->index(), BitFormat::SevenZip ),
+        BitException,
+        Catch::Matchers::Predicate< BitException >(
+            []( const BitException& exception ) -> bool {
+                return exception.hresultCode() == E_FAIL;
+            },
+            "Error code should be E_FAIL"
+        )
+    );
+}
+
+// NOLINTNEXTLINE(*-err58-cpp)
 TEMPLATE_TEST_CASE(
     "BitInputArchive: Reading a nested archive with wrong extension",
     "[bitinputarchive]",

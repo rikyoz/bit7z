@@ -1140,6 +1140,10 @@ auto BitInputArchive::getSubfileStream( std::uint32_t index ) const -> CMyComPtr
     if ( res != S_OK ) {
         throw BitException{ "Could not get the subfile sequential stream", make_hresult_code( res ) };
     }
+    if ( subSequentialInStream == nullptr ) {
+        // Like 7-Zip, we also reject an S_OK result without a stream.
+        throw BitException{ "Could not get the subfile sequential stream", make_hresult_code( E_FAIL ) };
+    }
 
     CMyComPtr< IInStream > subInStream;
     res = subSequentialInStream.QueryInterface( IID_IInStream, &subInStream );
