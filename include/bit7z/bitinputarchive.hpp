@@ -763,6 +763,14 @@ class BitInputArchive {
             OpenCallback* openCallback,
             const bit7zfs::path& name
         ) -> IInArchive*;
+
+        BIT7Z_NODISCARD
+        auto openExecutableArchive(
+            IInStream* inStream,
+            OpenCallback* openCallback,
+            const bit7zfs::path& name,
+            CMyComPtr< IInArchive >& archive
+        ) -> HRESULT;
 #endif
 
         void testArchive( BitIndicesView indices ) const;

@@ -160,6 +160,27 @@ auto BitInputArchive::tryOpenSfxArchive(
     inStream->Seek( 0, STREAM_SEEK_SET, nullptr );
     return nullptr;
 }
+
+/* Opens the archive in the executable stream (e.g., an SFX archive).
+ * If the executable contains no archive, opens the executable.
+ * On failure, archive contains the executable handler.
+ * The caller uses this handler to find the cause of the open failure. */
+auto BitInputArchive::openExecutableArchive(
+    IInStream* inStream,
+    OpenCallback* openCallback,
+    const fs::path& name,
+    CMyComPtr< IInArchive >& archive
+) -> HRESULT {
+    IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
+    if ( sfxArchive != nullptr ) {
+        // Detected an embedded archive, i.e., the file is an SFX archive.
+        archive.Attach( sfxArchive ); // We own the reference that tryOpenSfxArchive gives.
+        return S_OK;
+    }
+
+    archive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
+    return openInputArchive( archive, inStream, ArchiveStartOffset::None, openCallback );
+}
 #endif
 
 auto BitInputArchive::openArchiveStream(
@@ -181,6 +202,10 @@ auto BitInputArchive::openArchiveStream(
     // Here, a format was detected, either from the file extension, or from the file signature.
     // If no format was detected from either, an exception would have been thrown after failing to detect
     // the format from the signature.
+
+    // If this function throws an exception, CMyComPtr releases the IInArchive object.
+    CMyComPtr< IInArchive > inArchive;
+    HRESULT res = E_FAIL;
     if (
         mArchiveHandler.format() == BitFormat::Auto &&
         startOffset == ArchiveStartOffset::None &&
@@ -188,17 +213,11 @@ auto BitInputArchive::openArchiveStream(
     ) {
         // Executable formats are what 7-Zip calls "pre-arc" formats: an embedded archive, if present,
         // takes precedence over the executable containing it (e.g., SFX archives, installers).
-        IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
-        if ( sfxArchive != nullptr ) {
-            // Detected an embedded archive, i.e., the file is an SFX archive.
-            return sfxArchive;
-        }
+        res = openExecutableArchive( inStream, openCallback, name, inArchive );
+    } else {
+        inArchive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
+        res = openInputArchive( inArchive, inStream, startOffset, openCallback );
     }
-
-    // Note: CMyComPtr is still needed: if an error occurs and an exception is thrown,
-    // the IInArchive object is deleted automatically.
-    CMyComPtr< IInArchive > inArchive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
-    HRESULT res = openInputArchive( inArchive, inStream, startOffset, openCallback );
     if ( res == S_OK ) {
         return inArchive.Detach();
     }
@@ -220,13 +239,11 @@ auto BitInputArchive::openArchiveStream(
             // Now that the signature reveals an executable, we must scan here too: otherwise, an SFX archive
             // with a misleading extension would be opened as its executable wrapper (e.g., Pe), losing access
             // to the embedded archive.
-            IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
-            if ( sfxArchive != nullptr ) {
-                return sfxArchive;
-            }
+            res = openExecutableArchive( inStream, openCallback, name, inArchive );
+        } else {
+            inArchive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
+            res = openInputArchive( inArchive, inStream, ArchiveStartOffset::None, openCallback );
         }
-        inArchive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
-        res = openInputArchive( inArchive, inStream, ArchiveStartOffset::None, openCallback );
         if ( res == S_OK ) {
             return inArchive.Detach();
         }
