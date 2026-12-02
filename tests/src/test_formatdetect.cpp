@@ -337,7 +337,12 @@ TEST_CASE( "formatdetect: Format detection of PE SFX archives", "[formatdetect]"
         TestInputFormat{ "rar.exe", BitFormat::Rar5 },
         TestInputFormat{ "cab.exe", BitFormat::Cab },
         TestInputFormat{ "zip.exe", BitFormat::Zip },
-        TestInputFormat{ "rar.zip.exe", BitFormat::Zip }
+        TestInputFormat{ "rar.zip.exe", BitFormat::Zip },
+        TestInputFormat{ "nsis.exe", BitFormat::Nsis },
+        // The installer is signed. The signature removes the tail of the PE file, but bit7z must still detect Nsis.
+        TestInputFormat{ "nsis_signed.exe", BitFormat::Nsis },
+        // The installer stores a ZIP archive without compression: bit7z must detect Nsis, not Zip.
+        TestInputFormat{ "nsis_stored_zip.exe", BitFormat::Nsis }
     );
 
     DYNAMIC_SECTION( test.extension ) {

@@ -127,11 +127,13 @@ auto BitInputArchive::tryOpenSfxArchive(
     OpenCallback* openCallback,
     const fs::path& name
 ) -> IInArchive* {
-    // Note: Zip must be the last candidate, as its handler matches any PK record within the search limit.
-    // Note 2: Cannot be constexpr on MSVC 2015.
+    // Note: Nsis must be the first candidate. An NSIS installer can store archives of the other formats
+    // without compression, and the handlers of these formats can find these archives in the installer.
+    // Note 2: Zip must be the last candidate, as its handler matches any PK record within the search limit.
+    // Note 3: Cannot be constexpr on MSVC 2015.
     // ReSharper disable once CppVariableCanBeMadeConstexpr
     static const std::initializer_list< const BitInFormat* > kSfxFormats = {
-        &BitFormat::SevenZip, &BitFormat::Rar5, &BitFormat::Rar, &BitFormat::Cab, &BitFormat::Zip
+        &BitFormat::Nsis, &BitFormat::SevenZip, &BitFormat::Rar5, &BitFormat::Rar, &BitFormat::Cab, &BitFormat::Zip
     };
     // Limit within which the handlers search for the start of the embedded archive (like 7-Zip's scan limit).
     static constexpr UInt64 kSfxSearchLimit = 1ULL << 23ULL; // 8 MiB
