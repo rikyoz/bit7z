@@ -59,6 +59,7 @@ set(
         src/test_csynchronizedoutstream.cpp
         src/test_cstdinstream.cpp
         src/test_cstdoutstream.cpp
+        src/test_ctailinstream.cpp
         src/test_dateutil.cpp
         src/test_formatdetect.cpp
         src/test_fsutil.cpp
