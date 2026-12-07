@@ -107,6 +107,70 @@ auto archiveItemsCount( IInArchive* inArchive ) -> std::uint32_t {
     return itemsCount;
 }
 
+/**
+ * @brief Gets the index of the main subfile of an opened archive.
+ *
+ * @param inArchive the opened archive.
+ *
+ * @return the item index of the main subfile.
+ *
+ * @throws BitException if the format handler cannot give a valid main subfile index.
+ */
+BIT7Z_NODISCARD
+auto archiveMainSubfileIndex( IInArchive* inArchive ) -> std::uint32_t {
+    const BitPropVariant prop = archivePropertyOf( inArchive, BitProperty::MainSubfile );
+    if ( !prop.isUInt32() ) {
+        throw BitException{ "Could not retrieve the index of the main subfile", make_hresult_code( E_FAIL ) };
+    }
+
+    const std::uint32_t mainSubfileIndex = prop.getUInt32();
+    if ( mainSubfileIndex >= archiveItemsCount( inArchive ) ) {
+        throw BitException{
+            "Could not retrieve the index of the main subfile",
+            make_error_code( BitError::InvalidIndex )
+        };
+    }
+    return mainSubfileIndex;
+}
+
+/**
+ * @brief Gets a seekable stream on a subfile of an opened archive.
+ *
+ * @param inArchive the opened archive.
+ * @param index     the item index of the subfile.
+ *
+ * @return the stream on the subfile.
+ *
+ * @throws BitException if the format handler cannot give a seekable stream on the subfile.
+ */
+BIT7Z_NODISCARD
+auto archiveSubfileStream( IInArchive* inArchive, std::uint32_t index ) -> CMyComPtr< IInStream > {
+    CMyComPtr< IInArchiveGetStream > getStream;
+
+    // NOLINTNEXTLINE(*-pro-type-reinterpret-cast)
+    HRESULT res = inArchive->QueryInterface( IID_IInArchiveGetStream, reinterpret_cast< void** >( &getStream ) );
+    if ( res != S_OK ) {
+        throw BitException{ "The archive format doesn't support subfile streams", make_hresult_code( res ) };
+    }
+
+    CMyComPtr< ISequentialInStream > subSequentialInStream;
+    res = getStream->GetStream( index, &subSequentialInStream );
+    if ( res != S_OK ) {
+        throw BitException{ "Could not get the subfile sequential stream", make_hresult_code( res ) };
+    }
+    if ( subSequentialInStream == nullptr ) {
+        // Like 7-Zip, we also reject an S_OK result without a stream.
+        throw BitException{ "Could not get the subfile sequential stream", make_hresult_code( E_FAIL ) };
+    }
+
+    CMyComPtr< IInStream > subInStream;
+    res = subSequentialInStream.QueryInterface( IID_IInStream, &subInStream );
+    if ( res != S_OK ) {
+        throw BitException{ "Could not get the subfile stream", make_hresult_code( res ) };
+    }
+    return subInStream;
+}
+
 #ifdef BIT7Z_AUTO_FORMAT
 // Executable formats that 7-Zip opens strictly (no appended data) unless IArchiveAllowTail is enabled.
 BIT7Z_NODISCARD
@@ -159,8 +223,19 @@ auto makeOpenError( const OpenCallback* openCallback, IInArchive* inArchive, HRE
 } // namespace
 
 #ifdef BIT7Z_AUTO_FORMAT
-/* Tries opening the stream as one of the archive formats commonly embedded in SFX executables.
- * On success, sets mDetectedFormat and returns the opened archive; returns nullptr otherwise. */
+/**
+ * @brief Tries to open the stream as one of the formats that SFX archives usually use.
+ *
+ * If the stream opens, this function sets mDetectedFormat.
+ *
+ * @param inStream     the stream of the executable.
+ * @param openCallback the callback that gives the volumes and the password to the format handlers.
+ * @param name         the archive path, for the exception message.
+ *
+ * @return the opened archive, or nullptr if no format opens the stream.
+ *
+ * @throws BitException if a format handler finds an encrypted archive but cannot open it.
+ */
 auto BitInputArchive::tryOpenSfxArchive(
     IInStream* inStream,
     OpenCallback* openCallback,
@@ -182,7 +257,7 @@ auto BitInputArchive::tryOpenSfxArchive(
         try {
             sfxArchive = mArchiveHandler.library().initInArchive( *sfxFormat );
         } catch ( const BitException& ) {
-            continue; // The loaded 7-Zip library doesn't provide this format's handler.
+            continue; // The loaded 7-Zip library does not have the handler of this format.
         }
         inStream->Seek( 0, STREAM_SEEK_SET, nullptr );
         if ( sfxArchive->Open( inStream, &kSfxSearchLimit, openCallback ) == S_OK ) {
@@ -202,10 +277,21 @@ auto BitInputArchive::tryOpenSfxArchive(
     return nullptr;
 }
 
-/* Opens the archive in the executable stream (e.g., an SFX archive).
- * If the executable contains no archive, opens the executable.
- * On failure, archive contains the executable handler.
- * The caller uses this handler to find the cause of the open failure. */
+/**
+ * @brief Opens the archive in the executable stream (e.g., an SFX archive).
+ *        If the executable contains no archive, opens the executable.
+ *
+ * @param inStream     the stream of the executable.
+ * @param openCallback the callback that gives the volumes and the password to the format handlers.
+ * @param name         the archive path, for the exception message.
+ * @param archive      the opened archive. On failure, archive contains the format handler of the executable,
+ *                     because the caller uses this handler to find the cause of the open failure.
+ *
+ * @return S_OK if an archive or the executable opens, otherwise the open result of the executable.
+ *
+ * @throws BitException if a format handler finds an encrypted archive but cannot open it,
+ *         or if the loaded 7-Zip library does not have the handler of the executable format.
+ */
 auto BitInputArchive::openExecutableArchive(
     IInStream* inStream,
     OpenCallback* openCallback,
@@ -1135,19 +1221,7 @@ auto BitInputArchive::itemAt( std::uint32_t index ) const -> BitArchiveItemOffse
 }
 
 auto BitInputArchive::mainSubfileIndex() const -> std::uint32_t {
-    const BitPropVariant prop = archiveProperty( BitProperty::MainSubfile );
-    if ( !prop.isUInt32() ) {
-        throw BitException{ "Could not retrieve the index of the main subfile", make_hresult_code( E_FAIL ) };
-    }
-
-    const std::uint32_t mainSubfileIndex = prop.getUInt32();
-    if ( mainSubfileIndex >= itemsCount() ) {
-        throw BitException{
-            "Could not retrieve the index of the main subfile",
-            make_error_code( BitError::InvalidIndex )
-        };
-    }
-    return mainSubfileIndex;
+    return archiveMainSubfileIndex( inArchive() );
 }
 
 void BitInputArchive::openArchiveSeqStream( ISequentialInStream* inStream ) const {
@@ -1175,30 +1249,7 @@ void BitInputArchive::openArchiveSeqStream( ISequentialInStream* inStream ) cons
 }
 
 auto BitInputArchive::getSubfileStream( std::uint32_t index ) const -> CMyComPtr< IInStream > {
-    CMyComPtr< IInArchiveGetStream > getStream;
-
-    // NOLINTNEXTLINE(*-pro-type-reinterpret-cast)
-    HRESULT res = inArchive()->QueryInterface( IID_IInArchiveGetStream, reinterpret_cast< void** >( &getStream ) );
-    if ( res != S_OK ) {
-        throw BitException{ "The archive format doesn't support subfile streams", make_hresult_code( res ) };
-    }
-
-    CMyComPtr< ISequentialInStream > subSequentialInStream;
-    res = getStream->GetStream( index, &subSequentialInStream );
-    if ( res != S_OK ) {
-        throw BitException{ "Could not get the subfile sequential stream", make_hresult_code( res ) };
-    }
-    if ( subSequentialInStream == nullptr ) {
-        // Like 7-Zip, we also reject an S_OK result without a stream.
-        throw BitException{ "Could not get the subfile sequential stream", make_hresult_code( E_FAIL ) };
-    }
-
-    CMyComPtr< IInStream > subInStream;
-    res = subSequentialInStream.QueryInterface( IID_IInStream, &subInStream );
-    if ( res != S_OK ) {
-        throw BitException{ "Could not get the subfile stream", make_hresult_code( res ) };
-    }
-    return subInStream;
+    return archiveSubfileStream( inArchive(), index );
 }
 
 void BitInputArchive::extractSequentially( BufferQueue& queue, std::uint32_t index ) const {
