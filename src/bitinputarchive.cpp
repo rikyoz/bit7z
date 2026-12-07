@@ -278,6 +278,63 @@ auto BitInputArchive::tryOpenSfxArchive(
 }
 
 /**
+ * @brief Tries to open the main subfile of an opened executable as a CAB archive.
+ *
+ * In some SFX archives (e.g., IExpress), the CAB archive is a resource of the executable.
+ * From 7-Zip 26.06, the Cab handler opens a CAB archive only if the stream starts with the archive.
+ * Because of this, tryOpenSfxArchive does not find these CAB archives.
+ * Like 7-Zip, we open the main subfile of the executable.
+ * If the CAB archive opens, this function sets mDetectedFormat.
+ *
+ * @note If the main subfile and the Cab handler are available, openCallback stays in sub-archive mode,
+ *       also if this function returns nullptr.
+ *
+ * @param exeArchive   the opened executable.
+ * @param openCallback the callback that gives the volumes and the password to the format handlers.
+ *
+ * @return the opened CAB archive, or nullptr if the main subfile does not open as a CAB archive.
+ */
+auto BitInputArchive::tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* openCallback ) -> IInArchive* {
+    std::uint32_t subfileIndex = 0;
+    CMyComPtr< IInStream > subfileStream;
+    try {
+        subfileIndex = archiveMainSubfileIndex( exeArchive );
+        subfileStream = archiveSubfileStream( exeArchive, subfileIndex );
+    } catch ( const BitException& ) {
+        // The executable has no main subfile,
+        // or the format handler of the executable cannot give a seekable stream on the main subfile.
+        return nullptr;
+    }
+
+    CMyComPtr< IInArchive > cabArchive;
+    try {
+        cabArchive = mArchiveHandler.library().initInArchive( BitFormat::Cab );
+    } catch ( const BitException& ) {
+        return nullptr; // The loaded 7-Zip library does not have the Cab handler.
+    }
+
+    // Like 7-Zip, we give the subfile path to the open callback as the archive name.
+    // After this call, the open callback does not open the volumes of a multi-volume CAB archive
+    // next to the executable.
+    BitPropVariant subfilePath;
+    ( void )exeArchive->GetProperty( subfileIndex, static_cast< PROPID >( BitProperty::Path ), &subfilePath );
+    // In COM, a null BSTR is an empty string. OpenCallback::SetSubArchiveName cannot accept a null pointer.
+    // NOLINTBEGIN(*-pro-type-union-access)
+    const bool hasSubfilePath = subfilePath.isString() && subfilePath.bstrVal != nullptr;
+    const wchar_t* subArchiveName = hasSubfilePath ? subfilePath.bstrVal : L"";
+    // NOLINTEND(*-pro-type-union-access)
+    ( void )openCallback->SetSubArchiveName( subArchiveName );
+
+    // The CAB archive must start at the start of the subfile.
+    // We do not let the Cab handlers before 7-Zip 26.06 find a CAB archive at a different position in the subfile.
+    if ( openInputArchive( cabArchive, subfileStream, ArchiveStartOffset::FileStart, openCallback ) != S_OK ) {
+        return nullptr;
+    }
+    mDetectedFormat = &BitFormat::Cab;
+    return cabArchive.Detach();
+}
+
+/**
  * @brief Opens the archive in the executable stream (e.g., an SFX archive).
  *        If the executable contains no archive, opens the executable.
  *
@@ -306,7 +363,21 @@ auto BitInputArchive::openExecutableArchive(
     }
 
     archive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
-    return openInputArchive( archive, inStream, ArchiveStartOffset::None, openCallback );
+    const HRESULT res = openInputArchive( archive, inStream, ArchiveStartOffset::None, openCallback );
+    if ( res != S_OK ) {
+        return res;
+    }
+
+    // Of the format handlers of the executables, only the PE format handler gives a main subfile.
+    if ( *mDetectedFormat == BitFormat::Pe ) {
+        IInArchive* cabArchive = tryOpenCabSubfile( archive, openCallback );
+        if ( cabArchive != nullptr ) {
+            // Attach() releases the format handler of the executable.
+            // The subfile stream keeps a reference to the data that it reads (the format handler or the input stream).
+            archive.Attach( cabArchive );
+        }
+    }
+    return S_OK;
 }
 #endif
 

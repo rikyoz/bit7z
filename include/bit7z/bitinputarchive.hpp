@@ -765,6 +765,9 @@ class BitInputArchive {
         ) -> IInArchive*;
 
         BIT7Z_NODISCARD
+        auto tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* openCallback ) -> IInArchive*;
+
+        BIT7Z_NODISCARD
         auto openExecutableArchive(
             IInStream* inStream,
             OpenCallback* openCallback,
