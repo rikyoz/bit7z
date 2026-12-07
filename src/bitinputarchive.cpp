@@ -68,6 +68,45 @@ void allowTailData( IInArchive* inArchive ) noexcept {
     }
 }
 
+/**
+ * @brief Gets a property of an opened archive.
+ *
+ * @param inArchive the opened archive.
+ * @param property  the property to get.
+ *
+ * @return the value of the property.
+ *
+ * @throws BitException if the format handler cannot give the property.
+ */
+BIT7Z_NODISCARD
+auto archivePropertyOf( IInArchive* inArchive, BitProperty property ) -> BitPropVariant {
+    BitPropVariant archiveProperty;
+    const HRESULT res = inArchive->GetArchiveProperty( static_cast< PROPID >( property ), &archiveProperty );
+    if ( res != S_OK ) {
+        throw BitException( "Could not retrieve archive's " + to_string( property ), make_hresult_code( res ) );
+    }
+    return archiveProperty;
+}
+
+/**
+ * @brief Gets the number of items in an opened archive.
+ *
+ * @param inArchive the opened archive.
+ *
+ * @return the number of items.
+ *
+ * @throws BitException if the format handler cannot give the number of items.
+ */
+BIT7Z_NODISCARD
+auto archiveItemsCount( IInArchive* inArchive ) -> std::uint32_t {
+    std::uint32_t itemsCount{};
+    const HRESULT res = inArchive->GetNumberOfItems( &itemsCount );
+    if ( res != S_OK ) {
+        throw BitException( "Could not retrieve the number of items in the archive", make_hresult_code( res ) );
+    }
+    return itemsCount;
+}
+
 #ifdef BIT7Z_AUTO_FORMAT
 // Executable formats that 7-Zip opens strictly (no appended data) unless IArchiveAllowTail is enabled.
 BIT7Z_NODISCARD
@@ -330,12 +369,7 @@ auto BitInputArchive::detectedFormat() const noexcept -> const BitInFormat& {
 }
 
 auto BitInputArchive::archiveProperty( BitProperty property ) const -> BitPropVariant {
-    BitPropVariant archiveProperty;
-    const HRESULT res = inArchive()->GetArchiveProperty( static_cast< PROPID >( property ), &archiveProperty );
-    if ( res != S_OK ) {
-        throw BitException( "Could not retrieve archive's " + to_string( property ), make_hresult_code( res ) );
-    }
-    return archiveProperty;
+    return archivePropertyOf( inArchive(), property );
 }
 
 auto BitInputArchive::itemProperty( std::uint32_t index, BitProperty property ) const -> BitPropVariant {
@@ -368,12 +402,7 @@ auto BitInputArchive::itemHasProperty( std::uint32_t index, BitProperty property
 }
 
 auto BitInputArchive::itemsCount() const -> std::uint32_t {
-    std::uint32_t itemsCount{};
-    const HRESULT res = inArchive()->GetNumberOfItems( &itemsCount );
-    if ( res != S_OK ) {
-        throw BitException( "Could not retrieve the number of items in the archive", make_hresult_code( res ) );
-    }
-    return itemsCount;
+    return archiveItemsCount( inArchive() );
 }
 
 auto BitInputArchive::isItemFolder( std::uint32_t index ) const -> bool {
