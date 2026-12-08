@@ -335,8 +335,36 @@ auto BitInputArchive::tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* o
 }
 
 /**
+ * @brief Tries to open the stream as an ISO 9660 image.
+ *
+ * An ISO image can have an executable in its system area (e.g., a type 1 AppImage).
+ * If the ISO image opens, this function sets mDetectedFormat.
+ *
+ * @param inStream     the stream of the executable.
+ * @param openCallback the callback that gives the volumes and the password to the format handlers.
+ *
+ * @return the opened ISO image, or nullptr if the stream does not open as an ISO image.
+ */
+auto BitInputArchive::tryOpenIsoImage( IInStream* inStream, OpenCallback* openCallback ) -> IInArchive* {
+    CMyComPtr< IInArchive > isoArchive;
+    try {
+        isoArchive = mArchiveHandler.library().initInArchive( BitFormat::Iso );
+    } catch ( const BitException& ) {
+        return nullptr; // The loaded 7-Zip library does not have the Iso handler.
+    }
+
+    inStream->Seek( 0, STREAM_SEEK_SET, nullptr );
+    if ( openInputArchive( isoArchive, inStream, ArchiveStartOffset::FileStart, openCallback ) != S_OK ) {
+        return nullptr;
+    }
+    mDetectedFormat = &BitFormat::Iso;
+    return isoArchive.Detach();
+}
+
+/**
  * @brief Opens the archive in the executable stream (e.g., an SFX archive).
  *        If the executable contains no archive, opens the executable.
+ *        For an AppImage, opens its payload (ISO image) before it tries the SFX formats.
  *
  * @param inStream     the stream of the executable.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
@@ -355,6 +383,19 @@ auto BitInputArchive::openExecutableArchive(
     const fs::path& name,
     CMyComPtr< IInArchive >& archive
 ) -> HRESULT {
+    const auto type = *mDetectedFormat == BitFormat::Elf ? detectAppImageType( inStream ) : AppImageType::None;
+    if ( type != AppImageType::None ) {
+        // An AppImage can contain archives without compression (e.g., ZIP files).
+        // The format handlers in tryOpenSfxArchive can find these archives before the payload of the AppImage.
+        // Thus, we open the payload first.
+        IInArchive* appImageArchive = tryOpenIsoImage( inStream, openCallback );
+        if ( appImageArchive != nullptr ) {
+            archive.Attach( appImageArchive );
+            return S_OK;
+        }
+        // If the payload does not open (e.g., a damaged AppImage), we continue as for other executables.
+    }
+
     IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
     if ( sfxArchive != nullptr ) {
         // Detected an embedded archive, i.e., the file is an SFX archive.

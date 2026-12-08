@@ -14,6 +14,7 @@
 
 #include <catch2/catch.hpp>
 
+#include "utils/crc.hpp"
 #include "utils/exception.hpp"
 #include "utils/format.hpp"
 #include "utils/filesystem.hpp"
@@ -22,6 +23,7 @@
 #include <bitarchivereader.hpp>
 #include <bitexception.hpp>
 #include <bitformat.hpp>
+#include <internal/cbufferinstream.hpp>
 #include <internal/formatdetect.hpp>
 #include <internal/operationresult.hpp>
 
@@ -425,6 +427,90 @@ TEST_CASE( "formatdetect: Format detection of ELF SFX archives", "[formatdetect]
         REQUIRE( reader.detectedFormat() == BitFormat::SevenZip );
         REQUIRE( reader.itemsCount() > 0 );
     }
+}
+
+TEST_CASE( "formatdetect: Format detection of AppImage files", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "appimage" };
+
+    // The ELF format handler of 7-Zip does not open AppImage files,
+    // because the AppImage magic bytes are in the padding of the ELF identification.
+    // Thus, bit7z must find the payload of the AppImage itself.
+    struct AppImageFile {
+        tstring name;
+        const BitInFormat& format;
+        bool storesZip;
+    };
+    // Type 1: ISO 9660 image, with the runtime in its system area.
+    // The *_stored_zip files contain a ZIP archive without compression:
+    // bit7z must find the payload of the AppImage, not the ZIP archive.
+    const auto test = GENERATE(
+        AppImageFile{ BIT7Z_STRING( "type1.AppImage" ), BitFormat::Iso, false },
+        AppImageFile{ BIT7Z_STRING( "type1_stored_zip.AppImage" ), BitFormat::Iso, true }
+    );
+
+    const auto requireAppImageContent = [ &test ]( const BitArchiveReader& reader ) -> void {
+        REQUIRE( reader.detectedFormat() == test.format );
+        REQUIRE_NOTHROW( reader.test() );
+
+        const auto payloadItem = reader.find( BIT7Z_STRING( "italy.svg" ) );
+        REQUIRE( payloadItem != reader.cend() );
+        buffer_t payload;
+        REQUIRE_NOTHROW( reader.extractTo( payload, payloadItem->index() ) );
+        REQUIRE( crc32( payload ) == italy.crc32 );
+
+        REQUIRE( reader.contains( BIT7Z_STRING( "valid.zip" ) ) == test.storesZip );
+    };
+
+    DYNAMIC_SECTION( Catch::StringMaker< tstring >::convert( test.name ) ) {
+        SECTION( "From buffer" ) {
+            REQUIRE_LOAD_FILE( appImageBuffer, test.name );
+            const BitArchiveReader reader{ test::sevenzipLib(), appImageBuffer };
+            requireAppImageContent( reader );
+        }
+
+        SECTION( "From file" ) {
+            const BitArchiveReader reader{ test::sevenzipLib(), test.name };
+            requireAppImageContent( reader );
+        }
+    }
+}
+
+TEST_CASE( "formatdetect: AppImage type detection", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" };
+
+    struct AppImageTypeFile {
+        std::string path;
+        AppImageType type;
+    };
+    const auto test = GENERATE(
+        AppImageTypeFile{ "appimage/type1.AppImage", AppImageType::Type1 },
+        AppImageTypeFile{ "appimage/type1_stored_zip.AppImage", AppImageType::Type1 },
+        // An ELF executable without the AppImage magic bytes.
+        AppImageTypeFile{ "sfx/elf/sfx.7z.elf", AppImageType::None },
+        // A file that is not an ELF executable.
+        AppImageTypeFile{ "sfx/exe/sfx.7z.exe", AppImageType::None }
+    );
+
+    DYNAMIC_SECTION( test.path ) {
+        REQUIRE_LOAD_FILE( fileBuffer, test.path );
+        CBufferInStream inStream{ fileBuffer };
+        REQUIRE( detectAppImageType( &inStream ) == test.type );
+
+        // The function must set the stream position to the start of the stream.
+        UInt64 position = 1;
+        REQUIRE( inStream.Seek( 0, STREAM_SEEK_CUR, &position ) == S_OK );
+        REQUIRE( position == 0 );
+    }
+}
+
+TEST_CASE( "formatdetect: AppImage type detection of truncated magic bytes", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "appimage" };
+
+    // The stream has "AI" at offset 8, but the AppImage type is not in the stream.
+    REQUIRE_LOAD_FILE( fileBuffer, "type1.AppImage" );
+    const buffer_t truncatedBuffer( fileBuffer.cbegin(), fileBuffer.cbegin() + 10 );
+    CBufferInStream inStream{ truncatedBuffer };
+    REQUIRE( detectAppImageType( &inStream ) == AppImageType::None );
 }
 
 #endif // BIT7Z_TESTS_FILESYSTEM

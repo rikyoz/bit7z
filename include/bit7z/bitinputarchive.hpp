@@ -768,6 +768,9 @@ class BitInputArchive {
         auto tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* openCallback ) -> IInArchive*;
 
         BIT7Z_NODISCARD
+        auto tryOpenIsoImage( IInStream* inStream, OpenCallback* openCallback ) -> IInArchive*;
+
+        BIT7Z_NODISCARD
         auto openExecutableArchive(
             IInStream* inStream,
             OpenCallback* openCallback,

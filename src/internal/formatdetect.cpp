@@ -499,6 +499,23 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
     );
 }
 
+auto detectAppImageType( IInStream* stream ) noexcept -> AppImageType {
+    // In the AppImage specification, "AI" and the AppImage type are at offset 8 of the ELF executable.
+    constexpr auto kMagicOffset = 8;
+    constexpr auto kMagicSize = 3U;
+    constexpr auto kType1Magic = 0x4149010000000000ULL; // AI 0x01
+
+    if ( stream->Seek( kMagicOffset, STREAM_SEEK_SET, nullptr ) != S_OK ) {
+        return AppImageType::None;
+    }
+    const std::uint64_t magic = readSignature( stream, kMagicSize );
+    ( void )stream->Seek( 0, STREAM_SEEK_SET, nullptr );
+    if ( magic == kType1Magic ) {
+        return AppImageType::Type1;
+    }
+    return AppImageType::None;
+}
+
 #ifdef BIT7Z_DETECT_FROM_EXTENSION
 namespace {
 BIT7Z_ALWAYS_INLINE
