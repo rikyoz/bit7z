@@ -91,6 +91,8 @@ auto HRESULTCategory::message( int errorValue ) const -> std::string {
              *       since it uses another facility code, i.e., FACILITY_ERRNO (0x800).
              *       Hence, we simply check for the final HRESULT code. */
             return "An attempt was made to move the file pointer before the beginning of the file.";
+        case CLASS_E_CLASSNOTAVAILABLE:
+            return "ClassFactory cannot supply requested class";
         case E_FAIL:
             return "Unspecified error";
         default:
@@ -116,6 +118,7 @@ auto HRESULTCategory::default_error_condition( int errorValue ) const noexcept -
         case __HRESULT_FROM_WIN32( ERROR_NOT_SUPPORTED ):
 #endif
         case E_NOINTERFACE:
+        case CLASS_E_CLASSNOTAVAILABLE:
             // e.g., function implemented, parameters ok, but the requested functionality is not available.
             return std::make_error_condition( std::errc::not_supported );
 #ifdef _WIN32

@@ -89,6 +89,39 @@ class Bit7zLibrary final {
          */
         void useLargePages() const;
 
+        /**
+         * @brief Checks whether the loaded library can read archives of the given format.
+         *
+         * A supported format can be opened, listed, tested, and extracted.
+         * It may still be read-only: use isFormatWritable() to check whether archives
+         * of the format can also be created or updated.
+         *
+         * @note BitFormat::Auto is not an actual format of the library, so it is never reported as supported.
+         *
+         * @param format  the archive format to be checked.
+         *
+         * @throws BitException if the check fails for a reason other than the format not being available.
+         *
+         * @return true if the library can read archives of the given format, false otherwise.
+         */
+        BIT7Z_NODISCARD
+        auto isFormatSupported( const BitInFormat& format ) const -> bool;
+
+        /**
+         * @brief Checks whether the loaded library can create and update archives of the given format.
+         *
+         * A format can be writable in bit7z (i.e., be a BitInOutFormat) but still be read-only
+         * in the loaded library, for example, the 7z format in 7zxa.dll, which supports only extraction.
+         *
+         * @param format  the archive format to be checked.
+         *
+         * @throws BitException if the check fails for a reason other than the format not being writable.
+         *
+         * @return true if the library can create and update archives of the given format, false otherwise.
+         */
+        BIT7Z_NODISCARD
+        auto isFormatWritable( const BitInFormat& format ) const -> bool;
+
     private:
         BitSharedLibrary mLibrary;
         LibrarySymbol mCreateObjectFunc;

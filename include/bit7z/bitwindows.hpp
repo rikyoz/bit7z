@@ -68,11 +68,12 @@ using PROPID = ULONG;
 // Win32 HRESULT error codes.
 constexpr auto S_OK = static_cast< HRESULT >( 0x00000000L );
 constexpr auto S_FALSE = static_cast< HRESULT >( 0x00000001L );
+constexpr auto STG_E_INVALIDFUNCTION = static_cast< HRESULT >( 0x80030001L );
 constexpr auto E_NOTIMPL = static_cast< HRESULT >( 0x80004001L );
 constexpr auto E_NOINTERFACE = static_cast< HRESULT >( 0x80004002L );
 constexpr auto E_ABORT = static_cast< HRESULT >( 0x80004004L );
 constexpr auto E_FAIL = static_cast< HRESULT >( 0x80004005L );
-constexpr auto STG_E_INVALIDFUNCTION = static_cast< HRESULT >( 0x80030001L );
+constexpr auto CLASS_E_CLASSNOTAVAILABLE = static_cast< HRESULT >( 0x80040111L );
 constexpr auto E_OUTOFMEMORY = static_cast< HRESULT >( 0x8007000EL );
 constexpr auto E_INVALIDARG = static_cast< HRESULT >( 0x80070057L );
 constexpr auto E_ACCESSDENIED = static_cast< HRESULT >( 0x80070005L );

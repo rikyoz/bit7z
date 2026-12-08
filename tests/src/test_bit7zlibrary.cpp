@@ -20,6 +20,7 @@
 
 #include <bit7z/bit7zlibrary.hpp>
 #include <bit7z/bitexception.hpp>
+#include <bit7z/bitformat.hpp>
 #include <bit7z/bittypes.hpp>
 
 #include <system_error>
@@ -64,6 +65,30 @@ TEST_CASE( "Bit7zLibrary: Set 7-zip to use the large page mode", "[bit7zlibrary]
 
     const Bit7zLibrary lib{ libPath };
     REQUIRE_NOTHROW( lib.useLargePages() );
+}
+
+TEST_CASE( "Bit7zLibrary: Checking whether a format is supported or writable", "[bit7zlibrary]" ) {
+    const auto& lib = sevenzipLib();
+
+    REQUIRE( lib.isFormatSupported( BitFormat::SevenZip ) );
+    REQUIRE( lib.isFormatWritable( BitFormat::SevenZip ) );
+
+    REQUIRE( lib.isFormatSupported( BitFormat::Zip ) );
+    REQUIRE( lib.isFormatWritable( BitFormat::Zip ) );
+
+    // The ISO handler of 7-Zip is read-only: the library can open ISO images, but it cannot create them.
+    REQUIRE( lib.isFormatSupported( BitFormat::Iso ) );
+    REQUIRE_FALSE( lib.isFormatWritable( BitFormat::Iso ) );
+
+    // No 7-Zip archive handler uses this ID, so no library can support it.
+    const BitInFormat unknownFormat{ 0x7F };
+    REQUIRE_FALSE( lib.isFormatSupported( unknownFormat ) );
+    REQUIRE_FALSE( lib.isFormatWritable( unknownFormat ) );
+
+#ifdef BIT7Z_AUTO_FORMAT
+    // BitFormat::Auto is not an actual archive handler of the library.
+    REQUIRE_FALSE( lib.isFormatSupported( BitFormat::Auto ) );
+#endif
 }
 
 } // namespace test

@@ -70,7 +70,28 @@ auto createArchiveObject( LibrarySymbol creatorFunction, const BitInFormat& form
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     return createObject( &formatID, &interfaceId< T >(), reinterpret_cast< void** >( object ) );
 }
+
+template< typename T >
+auto probeArchiveObject( LibrarySymbol creator, const BitInFormat& format, const char* errorMsg ) -> bool {
+    CMyComPtr< T > object{};
+    const HRESULT res = createArchiveObject( creator, format, &object );
+    if ( res == CLASS_E_CLASSNOTAVAILABLE ) {
+        return false;
+    }
+    if ( res != S_OK ) {
+        throw BitException( errorMsg, make_hresult_code( res ) );
+    }
+    return object != nullptr;
+}
 } // namespace
+
+auto Bit7zLibrary::isFormatSupported( const BitInFormat& format ) const -> bool {
+    return probeArchiveObject< IInArchive >( mCreateObjectFunc, format, "Failed to check if the format is supported" );
+}
+
+auto Bit7zLibrary::isFormatWritable( const BitInFormat& format ) const -> bool {
+    return probeArchiveObject< IOutArchive >( mCreateObjectFunc, format, "Failed to check if the format is writable" );
+}
 
 BIT7Z_NODISCARD
 auto Bit7zLibrary::initInArchive( const BitInFormat& format ) const -> CMyComPtr< IInArchive > {
