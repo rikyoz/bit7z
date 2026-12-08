@@ -252,7 +252,8 @@ class Optional final : OptionalBase< T > {
 
         void reset() noexcept {
             if ( mEngaged ) {
-                stored_value().~T();
+                // MSVC doesn't like using stored_value() here...
+                mStorage.mValue.~T(); // NOSONAR
                 mEngaged = false;
             }
         }
