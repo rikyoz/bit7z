@@ -28,6 +28,7 @@
 #include <7zip/IStream.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <ios>
 
@@ -412,6 +413,77 @@ auto readSignature( IInStream* stream, std::uint32_t size ) noexcept -> std::uin
     ( void )stream->Read( &signature, size, nullptr );
     return bswap64( signature );
 }
+
+/**
+ * @brief Reads a signature from a position in a stream.
+ *
+ * @param stream the stream to read.
+ * @param offset the position in the stream where the signature starts.
+ * @param size   the size of the signature, in bytes.
+ *
+ * @return the signature, or 0 if the stream cannot move to the offset (e.g., the offset is after the end of a buffer).
+ */
+auto readSignatureAt( IInStream* stream, std::streamoff offset, std::uint32_t size ) noexcept -> std::uint64_t {
+    // After a failed Seek, the stream keeps its old position. A read from there would give unrelated data.
+    if ( stream->Seek( offset, STREAM_SEEK_SET, nullptr ) != S_OK ) {
+        return 0;
+    }
+    return readSignature( stream, size );
+}
+
+/**
+ * @brief Finds the first signature of the given table that the file contains.
+ *
+ * @return the format of the signature, or nullptr if the file contains no signature of the table.
+ */
+template< std::size_t N >
+auto findFormatByOffsetSignature(
+    IInStream* stream,
+    const OffsetSignature ( &signatures )[ N ] // NOLINT(*-avoid-c-arrays)
+) noexcept -> const BitInFormat* {
+    for ( const auto& sig : signatures ) {
+        if ( readSignatureAt( stream, sig.offset, sig.size ) == sig.signature ) {
+            return &sig.format.get();
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Detects ISO and UDF images from their volume descriptors.
+ *
+ * @return the detected format, or nullptr if the file is not an ISO or UDF image.
+ */
+auto detectIsoOrUdf( IInStream* stream ) noexcept -> const BitInFormat* {
+    constexpr auto kBeaSignature = 0x4245413031000000; // BEA01 (beginning of the extended descriptor section)
+    constexpr auto kIsoSignature = 0x4344303031000000; // CD001 (ISO format signature)
+    constexpr auto kIsoSignatureSize = 5U;
+    constexpr auto kIsoSignatureOffset = 0x8001;
+
+    // Checking for ISO signature
+    const std::uint64_t fileSignature = readSignatureAt( stream, kIsoSignatureOffset, kIsoSignatureSize );
+
+    const bool isIso = fileSignature == kIsoSignature;
+    if ( isIso || fileSignature == kBeaSignature ) {
+        constexpr auto kMaxVolumeDescriptors = 16;
+        constexpr auto kIsoVolumeDescriptorSize = 0x800; //2048
+
+        constexpr auto kUdfSignature = 0x4E53523000000000; //NSR0
+        constexpr auto kUdfSignatureSize = 4U;
+
+        for ( auto descriptorIndex = 1; descriptorIndex < kMaxVolumeDescriptors; ++descriptorIndex ) {
+            const auto descriptorOffset = kIsoSignatureOffset + ( descriptorIndex * kIsoVolumeDescriptorSize );
+            if ( readSignatureAt( stream, descriptorOffset, kUdfSignatureSize ) == kUdfSignature ) {
+                return &BitFormat::Udf; // The file is ISO+UDF or just UDF
+            }
+        }
+
+        if ( isIso ) { // The file is pure ISO (no UDF).
+            return &BitFormat::Iso; //No UDF volume signature found, i.e. simple ISO!
+        }
+    }
+    return nullptr;
+}
 } // namespace
 
 // Note: the left shifting of the signature mask might overflow, but it is intentional, so we suppress the sanitizer.
@@ -432,14 +504,23 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
         fileSignature &= signatureMask; // the least significant i bytes are masked (set to 0)
     }
 
-    static const OffsetSignature commonSignaturesWithOffset[ ] = { // NOLINT(*-avoid-c-arrays)
+    // The ISO signature is not in the first bytes of the file, but at 0x8001. Thus, a file of one of these formats
+    // (e.g., a TAR archive) can have the ISO signature in its data. We check these formats before ISO.
+    static const OffsetSignature signaturesBeforeIso[ ] = { // NOLINT(*-avoid-c-arrays)
         { 0x2D6C680000000000, 0x02, 3, BitFormat::Lzh }, // -lh
         { 0x4E54465320202020, 0x03, 8, BitFormat::Ntfs }, // NTFS 0x20 0x20 0x20 0x20
         { 0x4E756C6C736F6674, 0x08, 8, BitFormat::Nsis }, // Nullsoft
         { 0x436F6D7072657373, 0x10, 8, BitFormat::CramFS }, // Compress
         { 0x4E58534200000000, 0x20, 4, BitFormat::APFS }, // NXSB
         { 0x7F10DABE00000000, 0x40, 4, BitFormat::VDI }, // 0x7F 0x10 0xDA 0xBE
-        { 0x7573746172000000, 0x101, 5, BitFormat::Tar }, // ustar
+        { 0x7573746172000000, 0x101, 5, BitFormat::Tar } // ustar
+    };
+
+    // ISO 9660 does not use the first 32 KiB of the image (the system area). A hybrid ISO keeps a partition table
+    // (MBR, GPT) there, because with it the ISO can also start from a USB drive. Thus, a hybrid ISO also has the
+    // signatures of some of these formats (e.g., GPT, Fat). Like 7-Zip, we detect hybrid ISOs as Iso: we check
+    // these formats after ISO.
+    static const OffsetSignature signaturesAfterIso[ ] = { // NOLINT(*-avoid-c-arrays)
         /* Note: since GPT files contain also the FAT signature, we must check the GPT signature before the FAT one. */
         { 0x4546492050415254, 0x200, 8, BitFormat::GPT }, // EFI 0x20 PART
         { 0x55AA000000000000, 0x1FE, 2, BitFormat::Fat }, // U 0xAA
@@ -449,50 +530,18 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
         { 0x53EF000000000000, 0x438, 2, BitFormat::Ext } // S 0xEF
     };
 
-    for ( const auto& sig : commonSignaturesWithOffset ) {
-        ( void )stream->Seek( sig.offset, 0, nullptr );
-        fileSignature = readSignature( stream, sig.size );
-        if ( fileSignature == sig.signature ) {
-            ( void )stream->Seek( 0, 0, nullptr );
-            return sig.format;
-        }
+    const BitInFormat* detectedFormat = findFormatByOffsetSignature( stream, signaturesBeforeIso );
+    if ( detectedFormat == nullptr ) {
+        detectedFormat = detectIsoOrUdf( stream );
     }
-
-    // Detecting ISO/UDF
-    constexpr auto kBeaSignature = 0x4245413031000000; // BEA01 (beginning of the extended descriptor section)
-    constexpr auto kIsoSignature = 0x4344303031000000; // CD001 (ISO format signature)
-    constexpr auto kIsoSignatureSize = 5ULL;
-    constexpr auto kIsoSignatureOffset = 0x8001;
-
-    // Checking for ISO signature
-    ( void )stream->Seek( kIsoSignatureOffset, 0, nullptr );
-    fileSignature = readSignature( stream, kIsoSignatureSize );
-
-    const bool isIso = fileSignature == kIsoSignature;
-    if ( isIso || fileSignature == kBeaSignature ) {
-        constexpr auto kMaxVolumeDescriptors = 16;
-        constexpr auto kIsoVolumeDescriptorSize = 0x800; //2048
-
-        constexpr auto kUdfSignature = 0x4E53523000000000; //NSR0
-        constexpr auto kUdfSignatureSize = 4U;
-
-        for ( auto descriptorIndex = 1; descriptorIndex < kMaxVolumeDescriptors; ++descriptorIndex ) {
-            ( void )stream->Seek( kIsoSignatureOffset + ( descriptorIndex * kIsoVolumeDescriptorSize ), 0, nullptr );
-            fileSignature = readSignature( stream, kUdfSignatureSize );
-
-            if ( fileSignature == kUdfSignature ) { // The file is ISO+UDF or just UDF
-                ( void )stream->Seek( 0, 0, nullptr );
-                return BitFormat::Udf;
-            }
-        }
-
-        if ( isIso ) { // The file is pure ISO (no UDF).
-            ( void )stream->Seek( 0, 0, nullptr );
-            return BitFormat::Iso; //No UDF volume signature found, i.e. simple ISO!
-        }
+    if ( detectedFormat == nullptr ) {
+        detectedFormat = findFormatByOffsetSignature( stream, signaturesAfterIso );
     }
 
     ( void )stream->Seek( 0, 0, nullptr );
+    if ( detectedFormat != nullptr ) {
+        return *detectedFormat;
+    }
     throw BitException(
         "Failed to detect the format of the file",
         make_error_code( BitError::NoMatchingSignature )

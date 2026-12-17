@@ -261,6 +261,44 @@ TEST_CASE( "formatdetect: Format detection by signature (UDF files)", "[formatde
 
 #endif
 
+TEST_CASE( "formatdetect: Format detection of hybrid ISO images", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "hybrid" };
+
+    // A hybrid ISO has a partition table in its system area (the first 32 KiB). With this table, the ISO can also
+    // start from a USB drive. Thus, a hybrid ISO also has signatures of other formats, at lower offsets than the
+    // ISO signature (0x8001). An MBR and a FAT boot sector have 0x55 0xAA at 0x1FE. A GPT has "EFI PART" at 0x200.
+    // Like 7-Zip, bit7z must open these files as Iso.
+    const auto filename = GENERATE(
+        as< tstring >(),
+        BIT7Z_STRING( "hybrid_gpt.iso" ), // ISO + MBR + GPT (e.g., Alpine, Ubuntu); the GPT handler can open it too.
+        BIT7Z_STRING( "hybrid_mbr.iso" )  // ISO + MBR only (e.g., ReactOS).
+    );
+
+    const auto requireIsoContent = []( const BitArchiveReader& reader ) -> void {
+        REQUIRE( reader.detectedFormat() == BitFormat::Iso );
+        REQUIRE_NOTHROW( reader.test() );
+
+        const auto item = reader.find( BIT7Z_STRING( "clouds.jpg" ) );
+        REQUIRE( item != reader.cend() );
+        buffer_t content;
+        REQUIRE_NOTHROW( reader.extractTo( content, item->index() ) );
+        REQUIRE( crc32( content ) == clouds.crc32 );
+    };
+
+    DYNAMIC_SECTION( Catch::StringMaker< tstring >::convert( filename ) ) {
+        SECTION( "From buffer" ) {
+            REQUIRE_LOAD_FILE( isoBuffer, filename );
+            const BitArchiveReader reader{ test::sevenzipLib(), isoBuffer };
+            requireIsoContent( reader );
+        }
+
+        SECTION( "From file" ) {
+            const BitArchiveReader reader{ test::sevenzipLib(), filename };
+            requireIsoContent( reader );
+        }
+    }
+}
+
 TEST_CASE( "formatdetect: Format detection of invalid archives", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" };
 
