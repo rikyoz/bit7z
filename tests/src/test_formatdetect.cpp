@@ -299,6 +299,37 @@ TEST_CASE( "formatdetect: Format detection of hybrid ISO images", "[formatdetect
     }
 }
 
+TEST_CASE( "formatdetect: Format detection of ISO+UDF bridge images", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "bridge" };
+
+    // A bridge image (e.g., a DVD) has an ISO and a UDF directory tree for the same files. Thus, it has the ISO
+    // signature (CD001) at 0x8001, and a UDF signature (NSR0) in a subsequent descriptor. The Iso handler of 7-Zip
+    // can also open this image. Thus, only the check of the detected format finds an incorrect detection as Iso.
+    const tstring filename = BIT7Z_STRING( "iso_udf.iso" );
+
+    const auto requireUdfContent = []( const BitArchiveReader& reader ) -> void {
+        REQUIRE( reader.detectedFormat() == BitFormat::Udf );
+        REQUIRE_NOTHROW( reader.test() );
+
+        const auto item = reader.find( BIT7Z_STRING( "clouds.jpg" ) );
+        REQUIRE( item != reader.cend() );
+        buffer_t content;
+        REQUIRE_NOTHROW( reader.extractTo( content, item->index() ) );
+        REQUIRE( crc32( content ) == clouds.crc32 );
+    };
+
+    SECTION( "From buffer" ) {
+        REQUIRE_LOAD_FILE( bridgeBuffer, filename );
+        const BitArchiveReader reader{ test::sevenzipLib(), bridgeBuffer };
+        requireUdfContent( reader );
+    }
+
+    SECTION( "From file" ) {
+        const BitArchiveReader reader{ test::sevenzipLib(), filename };
+        requireUdfContent( reader );
+    }
+}
+
 TEST_CASE( "formatdetect: Format detection of invalid archives", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" };
 
