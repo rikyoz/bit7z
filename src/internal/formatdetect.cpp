@@ -508,13 +508,13 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
     // The ISO signature is not in the first bytes of the file, but at 0x8001. Thus, a file of one of these formats
     // (e.g., a TAR archive) can have the ISO signature in its data. We check these formats before ISO.
     static const std::array< OffsetSignature, 7 > signaturesBeforeIso = { {
-        { 0x2D6C680000000000, 0x02, 3, BitFormat::Lzh }, // -lh
-        { 0x4E54465320202020, 0x03, 8, BitFormat::Ntfs }, // NTFS 0x20 0x20 0x20 0x20
-        { 0x4E756C6C736F6674, 0x08, 8, BitFormat::Nsis }, // Nullsoft
-        { 0x436F6D7072657373, 0x10, 8, BitFormat::CramFS }, // Compress
-        { 0x4E58534200000000, 0x20, 4, BitFormat::APFS }, // NXSB
-        { 0x7F10DABE00000000, 0x40, 4, BitFormat::VDI }, // 0x7F 0x10 0xDA 0xBE
-        { 0x7573746172000000, 0x101, 5, BitFormat::Tar } // ustar
+        { 0x2D6C680000000000 /* -lh */, 0x02, 3, BitFormat::Lzh },
+        { 0x4E54465320202020 /* NTFS 0x20 0x20 0x20 0x20 */, 0x03, 8, BitFormat::Ntfs },
+        { 0x4E756C6C736F6674 /* Nullsoft */, 0x08, 8, BitFormat::Nsis },
+        { 0x436F6D7072657373 /* Compress */, 0x10, 8, BitFormat::CramFS },
+        { 0x4E58534200000000 /* NXSB */, 0x20, 4, BitFormat::APFS },
+        { 0x7F10DABE00000000 /* 0x7F 0x10 0xDA 0xBE */, 0x40, 4, BitFormat::VDI },
+        { 0x7573746172000000 /* ustar */, 0x101, 5, BitFormat::Tar }
     } };
 
     // ISO 9660 does not use the first 32 KiB of the image (the system area). A hybrid ISO keeps a partition table
@@ -523,12 +523,12 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
     // these formats after ISO.
     static const std::array< OffsetSignature, 6 > signaturesAfterIso = { {
         /* Note: since GPT files contain also the FAT signature, we must check the GPT signature before the FAT one. */
-        { 0x4546492050415254, 0x200, 8, BitFormat::GPT }, // EFI 0x20 PART
-        { 0x55AA000000000000, 0x1FE, 2, BitFormat::Fat }, // U 0xAA
-        { 0x4244000000000000, 0x400, 2, BitFormat::Hfs }, // BD
-        { 0x482B000400000000, 0x400, 4, BitFormat::Hfs }, // H+ 0x00 0x04
-        { 0x4858000500000000, 0x400, 4, BitFormat::Hfs }, // HX 0x00 0x05
-        { 0x53EF000000000000, 0x438, 2, BitFormat::Ext } // S 0xEF
+        { 0x4546492050415254 /* EFI 0x20 PART */, 0x200, 8, BitFormat::GPT },
+        { 0x55AA000000000000 /* U 0xAA */, 0x1FE, 2, BitFormat::Fat },
+        { 0x4244000000000000 /* BD */, 0x400, 2, BitFormat::Hfs },
+        { 0x482B000400000000 /* H+ 0x00 0x04 */, 0x400, 4, BitFormat::Hfs },
+        { 0x4858000500000000 /* HX 0x00 0x05 */, 0x400, 4, BitFormat::Hfs },
+        { 0x53EF000000000000 /* S 0xEF */, 0x438, 2, BitFormat::Ext }
     } };
 
     const BitInFormat* detectedFormat = findFormatByOffsetSignature( stream, signaturesBeforeIso );
