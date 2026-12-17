@@ -28,6 +28,7 @@
 #include <7zip/IStream.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <ios>
@@ -439,7 +440,7 @@ auto readSignatureAt( IInStream* stream, std::streamoff offset, std::uint32_t si
 template< std::size_t N >
 auto findFormatByOffsetSignature(
     IInStream* stream,
-    const OffsetSignature ( &signatures )[ N ] // NOLINT(*-avoid-c-arrays)
+    const std::array< OffsetSignature, N >& signatures
 ) noexcept -> const BitInFormat* {
     for ( const auto& sig : signatures ) {
         if ( readSignatureAt( stream, sig.offset, sig.size ) == sig.signature ) {
@@ -506,7 +507,7 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
 
     // The ISO signature is not in the first bytes of the file, but at 0x8001. Thus, a file of one of these formats
     // (e.g., a TAR archive) can have the ISO signature in its data. We check these formats before ISO.
-    static const OffsetSignature signaturesBeforeIso[ ] = { // NOLINT(*-avoid-c-arrays)
+    static const std::array< OffsetSignature, 7 > signaturesBeforeIso = { {
         { 0x2D6C680000000000, 0x02, 3, BitFormat::Lzh }, // -lh
         { 0x4E54465320202020, 0x03, 8, BitFormat::Ntfs }, // NTFS 0x20 0x20 0x20 0x20
         { 0x4E756C6C736F6674, 0x08, 8, BitFormat::Nsis }, // Nullsoft
@@ -514,13 +515,13 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
         { 0x4E58534200000000, 0x20, 4, BitFormat::APFS }, // NXSB
         { 0x7F10DABE00000000, 0x40, 4, BitFormat::VDI }, // 0x7F 0x10 0xDA 0xBE
         { 0x7573746172000000, 0x101, 5, BitFormat::Tar } // ustar
-    };
+    } };
 
     // ISO 9660 does not use the first 32 KiB of the image (the system area). A hybrid ISO keeps a partition table
     // (MBR, GPT) there, because with it the ISO can also start from a USB drive. Thus, a hybrid ISO also has the
     // signatures of some of these formats (e.g., GPT, Fat). Like 7-Zip, we detect hybrid ISOs as Iso: we check
     // these formats after ISO.
-    static const OffsetSignature signaturesAfterIso[ ] = { // NOLINT(*-avoid-c-arrays)
+    static const std::array< OffsetSignature, 6 > signaturesAfterIso = { {
         /* Note: since GPT files contain also the FAT signature, we must check the GPT signature before the FAT one. */
         { 0x4546492050415254, 0x200, 8, BitFormat::GPT }, // EFI 0x20 PART
         { 0x55AA000000000000, 0x1FE, 2, BitFormat::Fat }, // U 0xAA
@@ -528,7 +529,7 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
         { 0x482B000400000000, 0x400, 4, BitFormat::Hfs }, // H+ 0x00 0x04
         { 0x4858000500000000, 0x400, 4, BitFormat::Hfs }, // HX 0x00 0x05
         { 0x53EF000000000000, 0x438, 2, BitFormat::Ext } // S 0xEF
-    };
+    } };
 
     const BitInFormat* detectedFormat = findFormatByOffsetSignature( stream, signaturesBeforeIso );
     if ( detectedFormat == nullptr ) {
