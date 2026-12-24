@@ -89,7 +89,8 @@ auto AllocStringBuffer( LPCSTR str, std::uint32_t byteLength ) -> BSTR {
 } // namespace
 
 auto SysAllocStringLen( const OLECHAR* str, UINT length ) -> BSTR {
-    const auto byteLength = length * sizeof( OLECHAR );
+    // On 32-bit systems, the multiplication of two 32-bit integers can wrap around. The cast must see the full product.
+    const auto byteLength = static_cast< std::uint64_t >( length ) * sizeof( OLECHAR );
 
     return AllocStringBuffer(
         reinterpret_cast< LPCSTR >( str ), // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)

@@ -61,7 +61,6 @@ TEST_CASE( "winapi: Allocating BSTR string from nullptr C strings", "[winapi][st
         REQUIRE( SysAllocStringByteLen( nullptr, length ) == nullptr );
     }
 
-#if INTPTR_MAX == INT64_MAX
     SECTION( "Using a length value that wraps around" ) {
         auto length = 0xC0000000;
         REQUIRE( SysAllocStringLen( nullptr, length ) == nullptr );
@@ -69,7 +68,14 @@ TEST_CASE( "winapi: Allocating BSTR string from nullptr C strings", "[winapi][st
         length = ( std::numeric_limits< UINT >::max() / sizeof( OLECHAR ) );
         REQUIRE( SysAllocStringLen( nullptr, length ) == nullptr );
 
-        length = 0x30000000;
+        // On 32-bit systems, the size in bytes of this string wraps around to the size of a very short string.
+        length = ( std::numeric_limits< UINT >::max() / sizeof( OLECHAR ) ) + 2;
+        REQUIRE( SysAllocStringLen( nullptr, length ) == nullptr );
+    }
+
+#if INTPTR_MAX == INT64_MAX
+    SECTION( "Using a very large length value" ) {
+        const UINT length = 0x30000000;
         BSTR string = SysAllocStringLen( nullptr, length );
         REQUIRE( string != nullptr );
         REQUIRE( string == std::wstring{} );
