@@ -72,6 +72,7 @@ set(
         src/internal/cfileinstream.hpp
         src/internal/cfileoutstream.hpp
         src/internal/cfixedbufferoutstream.hpp
+        src/internal/cmaskedinstream.hpp
         src/internal/cmultivolumeinstream.hpp
         src/internal/cmultivolumeoutstream.hpp
         src/internal/com.hpp
@@ -156,6 +157,7 @@ set(
         src/internal/cfileinstream.cpp
         src/internal/cfileoutstream.cpp
         src/internal/cfixedbufferoutstream.cpp
+        src/internal/cmaskedinstream.cpp
         src/internal/cmultivolumeinstream.cpp
         src/internal/cmultivolumeoutstream.cpp
         src/internal/crawoutstream.cpp

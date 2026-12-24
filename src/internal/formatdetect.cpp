@@ -20,10 +20,12 @@
 #include "bitexception.hpp"
 #include "bitformat.hpp"
 #include "bittypes.hpp"
+#include "internal/cmaskedinstream.hpp"
 #include "internal/fsutil.hpp"
 #ifndef _WIN32
 #include "internal/guiddef.hpp"
 #endif
+#include "internal/util.hpp"
 
 #include <7zip/IStream.h>
 
@@ -549,21 +551,31 @@ auto detectFormatFromSignature( IInStream* stream ) -> const BitInFormat& {
     );
 }
 
-auto detectAppImageType( IInStream* stream ) noexcept -> AppImageType {
-    // In the AppImage specification, "AI" and the AppImage type are at offset 8 of the ELF executable.
-    constexpr auto kMagicOffset = 8;
-    constexpr auto kMagicSize = 3U;
-    constexpr auto kType1Magic = 0x4149010000000000ULL; // AI 0x01
+namespace {
+// The padding of the ELF identification (bytes 9 to 15 of an ELF file). The ELF format does not use these bytes.
+constexpr auto kElfPaddingOffset = 9U;
+constexpr auto kElfPaddingSize = 7U;
+} // namespace
 
-    if ( stream->Seek( kMagicOffset, STREAM_SEEK_SET, nullptr ) != S_OK ) {
-        return AppImageType::None;
-    }
-    const std::uint64_t magic = readSignature( stream, kMagicSize );
+auto detectElfPaddingType( IInStream* stream ) noexcept -> ElfPaddingType {
+    // The magic bytes of an AppImage ("AI" and the AppImage type) start at byte 8 of the ELF identification.
+    // Byte 8 is the ABI version, which is not part of the padding: a usual ELF file can have a value there.
+    constexpr auto kAbiVersionSize = 1U;
+    constexpr auto kAbiVersionOffset = kElfPaddingOffset - kAbiVersionSize;
+    constexpr auto kPaddingMask = ( 1ULL << ( kElfPaddingSize * 8U ) ) - 1U;
+    constexpr auto kAppImageMask = 0xFFFFFF0000000000ULL;
+    constexpr auto kAppImage1Magic = 0x4149010000000000ULL; // AI 0x01
+
+    const std::uint64_t data = readSignatureAt( stream, kAbiVersionOffset, kAbiVersionSize + kElfPaddingSize );
     ( void )stream->Seek( 0, STREAM_SEEK_SET, nullptr );
-    if ( magic == kType1Magic ) {
-        return AppImageType::Type1;
+    if ( ( data & kAppImageMask ) == kAppImage1Magic ) {
+        return ElfPaddingType::AppImage1;
     }
-    return AppImageType::None;
+    return ( data & kPaddingMask ) == 0 ? ElfPaddingType::None : ElfPaddingType::Other;
+}
+
+auto hideElfPadding( IInStream* stream ) -> CMyComPtr< IInStream > {
+    return bit7z::make_com< CMaskedInStream, IInStream >( stream, kElfPaddingOffset, kElfPaddingSize );
 }
 
 #ifdef BIT7Z_DETECT_FROM_EXTENSION

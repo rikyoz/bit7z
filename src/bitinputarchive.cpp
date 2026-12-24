@@ -38,6 +38,7 @@
 #include "internal/util.hpp"
 
 #ifdef BIT7Z_AUTO_FORMAT
+#include "internal/ctailinstream.hpp"
 #include "internal/formatdetect.hpp"
 #endif
 
@@ -362,9 +363,86 @@ auto BitInputArchive::tryOpenIsoImage( IInStream* inStream, OpenCallback* openCa
 }
 
 /**
+ * @brief Gets the size of the ELF executable at the start of a stream, from the ELF format handler of 7-Zip.
+ *
+ * The data after this size is not part of the executable.
+ *
+ * @param inStream     the stream of the executable (e.g., a stream from hideElfPadding).
+ * @param openCallback the callback that the format handler receives when it opens the stream.
+ *
+ * @return the size of the ELF executable, or 0 if the ELF format handler is not available, cannot open the stream,
+ *         or cannot give the size.
+ */
+auto BitInputArchive::elfExecutableSize( IInStream* inStream, OpenCallback* openCallback ) const -> std::uint64_t try {
+    const auto elfArchive = mArchiveHandler.library().initInArchive( BitFormat::Elf );
+    if ( inStream->Seek( 0, STREAM_SEEK_SET, nullptr ) != S_OK ) {
+        return 0;
+    }
+    if ( openInputArchive( elfArchive, inStream, ArchiveStartOffset::FileStart, openCallback ) != S_OK ) {
+        return 0;
+    }
+    return archivePropertyOf( elfArchive, BitProperty::PhySize ).getUInt64();
+} catch ( const BitException& ) {
+    // The loaded 7-Zip library does not have the ELF format handler, or the handler cannot give the size.
+    return 0;
+}
+
+/**
+ * @brief Tries to open the archive after an ELF executable (the payload).
+ *
+ * For example, the SquashFS image of a type 2 AppImage, or the archive of an ELF SFX archive.
+ * If the payload opens, this function sets mDetectedFormat and mArchiveStreamOffset.
+ *
+ * @param inStream      the stream of the executable.
+ * @param openCallback  the callback that gives the volumes and the password to the format handlers.
+ * @param name          the archive path, for the exception message.
+ * @param payloadOffset the position of the payload in the stream (the size of the ELF executable).
+ *
+ * @return the opened payload, or nullptr if no payload opens.
+ *
+ * @throws BitException if the format handler of the payload finds an encrypted archive but cannot open it.
+ */
+auto BitInputArchive::tryOpenElfPayload(
+    IInStream* inStream,
+    OpenCallback* openCallback,
+    const fs::path& name,
+    std::uint64_t payloadOffset
+) -> IInArchive* {
+    try {
+        const auto payloadStream = bit7z::make_com< CTailInStream, IInStream >( inStream, payloadOffset );
+        const BitInFormat& payloadFormat = detectFormatFromSignature( payloadStream );
+        // This function does not open an executable as a payload.
+        if ( !isExecutableFormat( payloadFormat ) ) {
+            CMyComPtr< IInArchive > payloadArchive = mArchiveHandler.library().initInArchive( payloadFormat );
+            const auto res = openInputArchive(
+                payloadArchive,
+                payloadStream,
+                ArchiveStartOffset::FileStart,
+                openCallback
+            );
+            if ( res == S_OK ) {
+                mDetectedFormat = &payloadFormat;
+                mArchiveStreamOffset = payloadOffset;
+                return payloadArchive.Detach();
+            }
+        }
+    } catch ( const BitException& ) {
+        // The payload has no known signature, or the loaded 7-Zip library does not have its format handler.
+    }
+    if ( openCallback->passwordWasAsked() ) {
+        // The payload is an encrypted archive, and the format handler cannot open it without a password.
+        throw BitException(
+            "Could not open the archive",
+            make_error_code( OperationResult::OpenErrorEncrypted ),
+            pathToTstring( name )
+        );
+    }
+    return nullptr;
+}
+
+/**
  * @brief Opens the archive in the executable stream (e.g., an SFX archive).
  *        If the executable contains no archive, opens the executable.
- *        For an AppImage, opens its payload (ISO image) before it tries the SFX formats.
  *
  * @param inStream     the stream of the executable.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
@@ -383,26 +461,51 @@ auto BitInputArchive::openExecutableArchive(
     const fs::path& name,
     CMyComPtr< IInArchive >& archive
 ) -> HRESULT {
-    const auto type = *mDetectedFormat == BitFormat::Elf ? detectAppImageType( inStream ) : AppImageType::None;
-    if ( type != AppImageType::None ) {
-        // An AppImage can contain archives without compression (e.g., ZIP files).
-        // The format handlers in tryOpenSfxArchive can find these archives before the payload of the AppImage.
-        // Thus, we open the payload first.
-        IInArchive* appImageArchive = tryOpenIsoImage( inStream, openCallback );
-        if ( appImageArchive != nullptr ) {
-            archive.Attach( appImageArchive );
+    // The data after the executable (the tail) can contain an SFX archive.
+    // If the size of the executable is not available, the executable possibly has a tail.
+    bool hasTail = true;
+    if ( *mDetectedFormat == BitFormat::Elf ) {
+        IInArchive* payloadArchive = nullptr;
+        const ElfPaddingType paddingType = detectElfPaddingType( inStream );
+        if ( paddingType == ElfPaddingType::AppImage1 ) {
+            // A type 1 AppImage is an ISO image, with the executable in its system area.
+            payloadArchive = tryOpenIsoImage( inStream, openCallback );
+        } else {
+            // For 7-Zip, an ELF file with data in the padding (e.g., a type 2 AppImage) is not an executable.
+            // In this case, the size with the hidden padding gives only the position of the payload.
+            const bool hasPaddingData = paddingType != ElfPaddingType::None;
+            const std::uint64_t executableSize = hasPaddingData
+                ? elfExecutableSize( hideElfPadding( inStream ), openCallback )
+                : elfExecutableSize( inStream, openCallback );
+            UInt64 streamSize = 0;
+            const bool hasExecutableSize = executableSize > 0 &&
+                                           inStream->Seek( 0, STREAM_SEEK_END, &streamSize ) == S_OK;
+            hasTail = hasPaddingData || !hasExecutableSize || executableSize < streamSize;
+            if ( hasExecutableSize && executableSize < streamSize ) {
+                // The payload of an ELF executable (e.g., an AppImage) can contain archives without compression
+                // (e.g., ZIP files). The format handlers in tryOpenSfxArchive can find these archives before
+                // the payload. Thus, we open the payload first.
+                payloadArchive = tryOpenElfPayload( inStream, openCallback, name, executableSize );
+            }
+        }
+        if ( payloadArchive != nullptr ) {
+            archive.Attach( payloadArchive );
             return S_OK;
         }
-        // If the payload does not open (e.g., a damaged AppImage), we continue as for other executables.
     }
 
-    IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
-    if ( sfxArchive != nullptr ) {
-        // Detected an embedded archive, i.e., the file is an SFX archive.
-        archive.Attach( sfxArchive ); // We own the reference that tryOpenSfxArchive gives.
-        return S_OK;
+    // Like 7-Zip, we do not examine an ELF executable without a tail for an SFX archive.
+    // An archive in the data of such an executable (e.g., in an ELF section) is a part of the executable.
+    if ( hasTail ) {
+        IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
+        if ( sfxArchive != nullptr ) {
+            archive.Attach( sfxArchive ); // We own the reference that tryOpenSfxArchive gives.
+            return S_OK;
+        }
     }
 
+    // The steps before can change the stream position, but the format handler must read from the start.
+    inStream->Seek( 0, STREAM_SEEK_SET, nullptr );
     archive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
     const HRESULT res = openInputArchive( archive, inStream, ArchiveStartOffset::None, openCallback );
     if ( res != S_OK ) {
@@ -567,7 +670,17 @@ auto BitInputArchive::detectedFormat() const noexcept -> const BitInFormat& {
 }
 
 auto BitInputArchive::archiveProperty( BitProperty property ) const -> BitPropVariant {
-    return archivePropertyOf( inArchive(), property );
+    auto value = archivePropertyOf( inArchive(), property );
+    if ( property != BitProperty::Offset || mArchiveStreamOffset == 0 ) {
+        return value;
+    }
+    // The format handler gives the offset of the archive in its stream only.
+    // Like 7-Zip, we add the position of this stream in the input.
+    // The positions in some archives are relative to the start of the input (e.g., in a ZIP archive after "zip -A").
+    // For these archives, the format handler gives a negative offset as an unsigned value.
+    // The unsigned addition wraps around, and its result is the correct offset.
+    const std::uint64_t handlerOffset = value.isEmpty() ? 0 : value.getUInt64();
+    return BitPropVariant{ mArchiveStreamOffset + handlerOffset };
 }
 
 auto BitInputArchive::itemProperty( std::uint32_t index, BitProperty property ) const -> BitPropVariant {

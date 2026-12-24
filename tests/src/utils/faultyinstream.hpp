@@ -28,7 +28,7 @@ namespace test {
 
 /**
  * @brief A stream that reads and seeks a base stream. Tests set the results of Seek() and Read(),
- *        and the maximum size of each read.
+ *        the maximum size of each read, and a value that Read() adds to the size that it gives.
  *
  * @note Only the tests of the internal API can use this class, because it uses internal headers.
  *
@@ -54,7 +54,11 @@ class FaultyInStream final : public IInStream, public CMyUnknownImp {
         MY_UNKNOWN_IMP1( IInStream ) //-V2507 //-V2511 //-V835 //-V3504
 
         BIT7Z_STDMETHOD( Read, void* data, UInt32 size, UInt32* processedSize ) {
-            RINOK( mBaseStream->Read( data, ( std::min )( size, mMaxReadSize ), processedSize ) ) //-V3504
+            UInt32 bytesRead{ 0 };
+            RINOK( mBaseStream->Read( data, ( std::min )( size, mMaxReadSize ), &bytesRead ) ) //-V3504
+            if ( processedSize != nullptr ) {
+                *processedSize = bytesRead + mExtraProcessedSize;
+            }
             return mReadResult;
         }
 
@@ -77,11 +81,16 @@ class FaultyInStream final : public IInStream, public CMyUnknownImp {
             mMaxReadSize = maxReadSize;
         }
 
+        void setExtraProcessedSize( UInt32 extraSize ) {
+            mExtraProcessedSize = extraSize;
+        }
+
     private:
         CMyComPtr< IInStream > mBaseStream;
         HRESULT mSeekResult{ S_OK };
         HRESULT mReadResult{ S_OK };
         UInt32 mMaxReadSize{ ( std::numeric_limits< UInt32 >::max )() };
+        UInt32 mExtraProcessedSize{ 0 };
 };
 
 } // namespace test

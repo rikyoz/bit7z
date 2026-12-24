@@ -25,7 +25,13 @@
 #include <bitformat.hpp>
 #include <internal/cbufferinstream.hpp>
 #include <internal/formatdetect.hpp>
+#include <internal/openerror.hpp>
 #include <internal/operationresult.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
 
 using bit7z::BitInFormat;
 using namespace bit7z;
@@ -483,39 +489,109 @@ TEST_CASE( "formatdetect: SFX detection is suppressed with the FileStart offset"
 TEST_CASE( "formatdetect: Format detection of ELF SFX archives", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "sfx" / "elf" };
 
-    const auto filename = GENERATE(
-        as< std::string >(),
-        "sfx.7z.elf",
-        "sfx.p7zip.7z.elf",
-        "sfx.peazip.7z.elf"
+    const auto test = GENERATE(
+        TestInputFormat{ "7z.elf", BitFormat::SevenZip },
+        TestInputFormat{ "p7zip.7z.elf", BitFormat::SevenZip },
+        TestInputFormat{ "peazip.7z.elf", BitFormat::SevenZip },
+        // An ELF executable without the AppImage magic bytes, with a SquashFS image after the executable.
+        TestInputFormat{ "squashfs.elf", BitFormat::SquashFS },
+        TestInputFormat{ "zip.elf", BitFormat::Zip },
+        // The same file after the command "zip -A": the positions in the ZIP archive are relative to the start
+        // of the file, not to the start of the archive.
+        TestInputFormat{ "zip_adjusted.elf", BitFormat::Zip }
     );
 
-    DYNAMIC_SECTION( filename ) {
-        REQUIRE_LOAD_FILE( sfxBuffer, filename );
+    DYNAMIC_SECTION( test.extension ) {
+        REQUIRE_LOAD_FILE( sfxBuffer, "sfx." + test.extension );
         const BitArchiveReader reader{ test::sevenzipLib(), sfxBuffer };
-        REQUIRE( reader.detectedFormat() == BitFormat::SevenZip );
+        REQUIRE( reader.detectedFormat() == test.format );
         REQUIRE( reader.itemsCount() > 0 );
+        REQUIRE_NOTHROW( reader.test() );
+    }
+}
+
+TEST_CASE( "formatdetect: An ELF executable with an executable after it", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "valid" };
+
+    // bit7z does not open an executable as the payload of an ELF executable.
+    // Thus, bit7z continues as for an ELF executable without a payload, and it opens the ELF executable.
+    REQUIRE_LOAD_FILE( elfBuffer, "valid.elf" );
+    REQUIRE_LOAD_FILE( peBuffer, "valid.exe" );
+    buffer_t fileBuffer = elfBuffer;
+    fileBuffer.insert( fileBuffer.end(), peBuffer.cbegin(), peBuffer.cend() );
+
+    const BitArchiveReader reader{ test::sevenzipLib(), fileBuffer };
+    REQUIRE( reader.detectedFormat() == BitFormat::Elf );
+}
+
+TEST_CASE( "formatdetect: An ELF executable with an archive in its data", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } };
+
+    const auto test = GENERATE(
+        TestInputFormat{ "zip", BitFormat::Zip },
+        TestInputFormat{ "7z", BitFormat::SevenZip }
+    );
+
+    DYNAMIC_SECTION( test.extension ) {
+        // The archive is in the code of the executable (the .text section of valid.elf starts at 0x7C0,
+        // and its size is 0x9204F). The executable has no data after it (no tail).
+        constexpr std::size_t kArchiveOffset = 0x10000;
+
+        // The test changes this buffer. Thus, it cannot use REQUIRE_LOAD_FILE, which declares a const buffer.
+        buffer_t elfBuffer = loadFile( "detection/valid/valid.elf" );
+        REQUIRE_FALSE( elfBuffer.empty() );
+
+        REQUIRE_LOAD_FILE( archiveBuffer, "extraction/overwrite/overwrite." + test.extension );
+        REQUIRE( kArchiveOffset + archiveBuffer.size() < elfBuffer.size() );
+        std::copy( archiveBuffer.cbegin(), archiveBuffer.cend(), elfBuffer.begin() + kArchiveOffset );
+
+        SECTION( "ELF executable" ) {
+            // Like 7-Zip, bit7z opens the executable, and it does not examine the executable for an SFX archive.
+            const BitArchiveReader reader{ test::sevenzipLib(), elfBuffer };
+            REQUIRE( reader.detectedFormat() == BitFormat::Elf );
+        }
+
+        SECTION( "ELF file with a byte that is not zero in the padding of the ELF identification" ) {
+            // 7-Zip does not open this file as an ELF executable. Thus, 7-Zip examines the file, and it opens
+            // the archive. bit7z must do the same.
+            elfBuffer[ 9 ] = static_cast< byte_t >( 1 );
+            const BitArchiveReader reader{ test::sevenzipLib(), elfBuffer };
+            REQUIRE( reader.detectedFormat() == test.format );
+        }
     }
 }
 
 TEST_CASE( "formatdetect: Format detection of AppImage files", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "appimage" };
 
-    // The ELF format handler of 7-Zip does not open AppImage files,
-    // because the AppImage magic bytes are in the padding of the ELF identification.
-    // Thus, bit7z must find the payload of the AppImage itself.
     struct AppImageFile {
         tstring name;
         const BitInFormat& format;
         bool storesZip;
+        bool usesZstd;
     };
     // Type 1: ISO 9660 image, with the runtime in its system area.
+    // Type 2: SquashFS image after the runtime.
     // The *_stored_zip files contain a ZIP archive without compression:
     // bit7z must find the payload of the AppImage, not the ZIP archive.
     const auto test = GENERATE(
-        AppImageFile{ BIT7Z_STRING( "type1.AppImage" ), BitFormat::Iso, false },
-        AppImageFile{ BIT7Z_STRING( "type1_stored_zip.AppImage" ), BitFormat::Iso, true }
+        AppImageFile{ BIT7Z_STRING( "type1.AppImage" ), BitFormat::Iso, false, false },
+        AppImageFile{ BIT7Z_STRING( "type2_gzip.AppImage" ), BitFormat::SquashFS, false, false },
+        AppImageFile{ BIT7Z_STRING( "type2_xz.AppImage" ), BitFormat::SquashFS, false, false },
+        AppImageFile{ BIT7Z_STRING( "type2_stored.AppImage" ), BitFormat::SquashFS, false, false },
+        AppImageFile{ BIT7Z_STRING( "type1_stored_zip.AppImage" ), BitFormat::Iso, true, false },
+        AppImageFile{ BIT7Z_STRING( "type2_stored_zip.AppImage" ), BitFormat::SquashFS, true, false },
+        AppImageFile{ BIT7Z_STRING( "type2_zstd.AppImage" ), BitFormat::SquashFS, false, true }
     );
+
+    // The SquashFS format handler can decode zstd data from 7-Zip 24.05.
+    // The Zstd format handler is also new in 7-Zip 24.05, and the two format handlers use the same zstd decoder.
+    // Thus, if the loaded 7-Zip library does not have the Zstd format handler, we do not test the zstd image.
+    if ( test.usesZstd && !test::sevenzipLib().isFormatSupported( BitFormat::Zstd ) ) {
+        WARN( "Skipped " << Catch::StringMaker< tstring >::convert( test.name )
+              << ": the loaded 7-Zip library has no Zstd format handler." );
+        return;
+    }
 
     const auto requireAppImageContent = [ &test ]( const BitArchiveReader& reader ) -> void {
         REQUIRE( reader.detectedFormat() == test.format );
@@ -544,26 +620,103 @@ TEST_CASE( "formatdetect: Format detection of AppImage files", "[formatdetect]" 
     }
 }
 
-TEST_CASE( "formatdetect: AppImage type detection", "[formatdetect]" ) {
+TEST_CASE( "formatdetect: AppImage type 2 without an image at the end of the runtime", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "appimage" };
+
+    // The size of the runtime in type2_gzip.AppImage. The SquashFS image starts at the end of the runtime.
+    constexpr std::size_t kRuntimeSize = 11320;
+    REQUIRE_LOAD_FILE( fixtureBuffer, "type2_gzip.AppImage" );
+    REQUIRE( fixtureBuffer.size() > kRuntimeSize );
+    REQUIRE( fixtureBuffer[ kRuntimeSize ] == static_cast< byte_t >( 'h' ) );
+
+    // bit7z does not examine other positions to find the image: if the image does not open at the end of the runtime,
+    // bit7z continues as for other executables. The ELF format handler of 7-Zip does not open an AppImage.
+    SECTION( "Damaged image" ) {
+        buffer_t appImageBuffer = fixtureBuffer;
+        std::fill( appImageBuffer.begin() + kRuntimeSize, appImageBuffer.end(), static_cast< byte_t >( 0 ) );
+        REQUIRE_THROWS_CODE(
+            BitArchiveReader( test::sevenzipLib(), appImageBuffer ),
+            make_error_code( OpenError::IsNotArc )
+        );
+    }
+
+    SECTION( "Image after other data" ) {
+        // 7-Zip examines the data after the runtime to find a SquashFS signature, and it opens this image.
+        // But the runtime of the AppImage cannot find this image: the file is not a correct AppImage.
+        buffer_t appImageBuffer( fixtureBuffer.cbegin(), fixtureBuffer.cbegin() + kRuntimeSize );
+        appImageBuffer.insert( appImageBuffer.end(), 32, static_cast< byte_t >( 0 ) );
+        appImageBuffer.insert( appImageBuffer.end(), fixtureBuffer.cbegin() + kRuntimeSize, fixtureBuffer.cend() );
+        REQUIRE_THROWS_CODE(
+            BitArchiveReader( test::sevenzipLib(), appImageBuffer ),
+            make_error_code( OpenError::IsNotArc )
+        );
+    }
+}
+
+TEST_CASE( "formatdetect: Offset of the archive in an executable", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" };
 
-    struct AppImageTypeFile {
+    // The expected values are the offsets that 7-Zip shows for these files (7z l -slt).
+    // A value of 0 means that 7-Zip shows no offset.
+    struct ArchiveOffset {
         std::string path;
-        AppImageType type;
+        const BitInFormat& format;
+        std::uint64_t offset;
     };
     const auto test = GENERATE(
-        AppImageTypeFile{ "appimage/type1.AppImage", AppImageType::Type1 },
-        AppImageTypeFile{ "appimage/type1_stored_zip.AppImage", AppImageType::Type1 },
-        // An ELF executable without the AppImage magic bytes.
-        AppImageTypeFile{ "sfx/elf/sfx.7z.elf", AppImageType::None },
-        // A file that is not an ELF executable.
-        AppImageTypeFile{ "sfx/exe/sfx.7z.exe", AppImageType::None }
+        ArchiveOffset{ "appimage/type1.AppImage", BitFormat::Iso, 0 },
+        ArchiveOffset{ "appimage/type2_gzip.AppImage", BitFormat::SquashFS, 11320 },
+        ArchiveOffset{ "appimage/type2_stored_zip.AppImage", BitFormat::SquashFS, 11320 },
+        ArchiveOffset{ "sfx/elf/sfx.7z.elf", BitFormat::SevenZip, 416344 },
+        ArchiveOffset{ "sfx/elf/sfx.p7zip.7z.elf", BitFormat::SevenZip, 469320 },
+        ArchiveOffset{ "sfx/elf/sfx.peazip.7z.elf", BitFormat::SevenZip, 489936 },
+        ArchiveOffset{ "sfx/elf/sfx.squashfs.elf", BitFormat::SquashFS, 803416 },
+        ArchiveOffset{ "sfx/elf/sfx.zip.elf", BitFormat::Zip, 76208 },
+        // For 7-Zip, this archive starts at the start of the file, because the positions in the archive are relative
+        // to the start of the file.
+        ArchiveOffset{ "sfx/elf/sfx.zip_adjusted.elf", BitFormat::Zip, 0 },
+        ArchiveOffset{ "sfx/exe/sfx.7z.exe", BitFormat::SevenZip, 214528 },
+        ArchiveOffset{ "sfx/exe/sfx.zip.exe", BitFormat::Zip, 64000 },
+        ArchiveOffset{ "valid/valid.7z", BitFormat::SevenZip, 0 }
+    );
+
+    DYNAMIC_SECTION( test.path ) {
+        REQUIRE_LOAD_FILE( fileBuffer, test.path );
+        const BitArchiveReader reader{ test::sevenzipLib(), fileBuffer };
+        REQUIRE( reader.detectedFormat() == test.format );
+
+        const auto offset = reader.archiveProperty( BitProperty::Offset );
+        const auto properties = reader.archiveProperties();
+        const auto listedOffset = properties.find( BitProperty::Offset );
+        if ( test.offset == 0 ) {
+            REQUIRE( ( offset.isEmpty() || offset.getUInt64() == 0 ) );
+            REQUIRE( ( listedOffset == properties.end() || listedOffset->second.getUInt64() == 0 ) );
+        } else {
+            REQUIRE( offset.getUInt64() == test.offset );
+            REQUIRE( listedOffset != properties.end() );
+            REQUIRE( listedOffset->second.getUInt64() == test.offset );
+        }
+    }
+}
+
+TEST_CASE( "formatdetect: ELF padding type detection", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" };
+
+    struct ElfPaddingFile {
+        std::string path;
+        ElfPaddingType type;
+    };
+    const auto test = GENERATE(
+        ElfPaddingFile{ "appimage/type1.AppImage", ElfPaddingType::AppImage1 },
+        ElfPaddingFile{ "appimage/type1_stored_zip.AppImage", ElfPaddingType::AppImage1 },
+        ElfPaddingFile{ "appimage/type2_gzip.AppImage", ElfPaddingType::Other },
+        ElfPaddingFile{ "sfx/elf/sfx.7z.elf", ElfPaddingType::None }
     );
 
     DYNAMIC_SECTION( test.path ) {
         REQUIRE_LOAD_FILE( fileBuffer, test.path );
         CBufferInStream inStream{ fileBuffer };
-        REQUIRE( detectAppImageType( &inStream ) == test.type );
+        REQUIRE( detectElfPaddingType( &inStream ) == test.type );
 
         // The function must set the stream position to the start of the stream.
         UInt64 position = 1;
@@ -572,14 +725,63 @@ TEST_CASE( "formatdetect: AppImage type detection", "[formatdetect]" ) {
     }
 }
 
-TEST_CASE( "formatdetect: AppImage type detection of truncated magic bytes", "[formatdetect]" ) {
+TEST_CASE( "formatdetect: ELF padding type detection of single bytes", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "sfx" / "elf" };
+
+    struct ElfPaddingByte {
+        std::string name;
+        std::size_t offset;
+        ElfPaddingType type;
+    };
+    const auto test = GENERATE(
+        ElfPaddingByte{ "OS/ABI", 7, ElfPaddingType::None },
+        // The ABI version is not part of the padding.
+        ElfPaddingByte{ "ABI version", 8, ElfPaddingType::None },
+        ElfPaddingByte{ "First byte of the padding", 9, ElfPaddingType::Other },
+        ElfPaddingByte{ "Last byte of the padding", 15, ElfPaddingType::Other },
+        ElfPaddingByte{ "First byte after the padding", 16, ElfPaddingType::None }
+    );
+
+    DYNAMIC_SECTION( test.name ) {
+        REQUIRE_LOAD_FILE( fixtureBuffer, "sfx.7z.elf" );
+        buffer_t elfBuffer = fixtureBuffer;
+        elfBuffer[ test.offset ] = static_cast< byte_t >( 0x03 );
+        CBufferInStream inStream{ elfBuffer };
+        REQUIRE( detectElfPaddingType( &inStream ) == test.type );
+    }
+}
+
+TEST_CASE( "formatdetect: ELF padding type detection of truncated data", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "appimage" };
+    REQUIRE_LOAD_FILE( fileBuffer, "type1.AppImage" );
+
+    SECTION( "The stream has \"AI\" at offset 8, but not the AppImage type" ) {
+        const buffer_t truncatedBuffer( fileBuffer.cbegin(), fileBuffer.cbegin() + 10 );
+        CBufferInStream inStream{ truncatedBuffer };
+        REQUIRE( detectElfPaddingType( &inStream ) == ElfPaddingType::Other );
+    }
+
+    SECTION( "The stream has no padding" ) {
+        const buffer_t truncatedBuffer( fileBuffer.cbegin(), fileBuffer.cbegin() + 4 );
+        CBufferInStream inStream{ truncatedBuffer };
+        REQUIRE( detectElfPaddingType( &inStream ) == ElfPaddingType::None );
+    }
+}
+
+TEST_CASE( "formatdetect: Format detection of an AppBundle with a SquashFS image", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "appimage" };
 
-    // The stream has "AI" at offset 8, but the AppImage type is not in the stream.
-    REQUIRE_LOAD_FILE( fileBuffer, "type1.AppImage" );
-    const buffer_t truncatedBuffer( fileBuffer.cbegin(), fileBuffer.cbegin() + 10 );
-    CBufferInStream inStream{ truncatedBuffer };
-    REQUIRE( detectAppImageType( &inStream ) == AppImageType::None );
+    // An AppBundle has the same structure as a type 2 AppImage, but its magic bytes are "AB" 0x02.
+    constexpr std::size_t kSecondMagicByte = 9;
+    REQUIRE_LOAD_FILE( fixtureBuffer, "type2_gzip.AppImage" );
+    REQUIRE( fixtureBuffer.size() > kSecondMagicByte );
+    buffer_t appBundle = fixtureBuffer;
+    appBundle[ kSecondMagicByte ] = static_cast< byte_t >( 'B' );
+
+    const BitArchiveReader reader{ test::sevenzipLib(), appBundle };
+    REQUIRE( reader.detectedFormat() == BitFormat::SquashFS );
+    REQUIRE( reader.contains( BIT7Z_STRING( "italy.svg" ) ) );
+    REQUIRE_NOTHROW( reader.test() );
 }
 
 #endif // BIT7Z_TESTS_FILESYSTEM

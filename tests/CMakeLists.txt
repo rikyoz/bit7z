@@ -53,6 +53,7 @@ set(
         src/test_cfileinstream.cpp
         src/test_cfileoutstream.cpp
         src/test_cfixedbufferoutstream.cpp
+        src/test_cmaskedinstream.cpp
         src/test_cmultivolumeinstream.cpp
         src/test_cmultivolumeoutstream.cpp
         src/test_cpp26.cpp
@@ -91,7 +92,7 @@ if( BIT7Z_TESTS_FILESYSTEM )
         CPMAddPackage(
             NAME bit7z_test_data
             GITHUB_REPOSITORY "rikyoz/bit7z-test-data"
-            VERSION 1.19.9
+            VERSION 1.19.10
             DOWNLOAD_ONLY YES
             GIT_PROGRESS ON
         )
