@@ -93,6 +93,38 @@ constexpr auto saturating_cast( From value ) noexcept -> std::enable_if_t< are_b
     return static_cast< To >( value );
 }
 
+/**
+ * @brief Adds two unsigned integers. If the sum is more than the maximum value of the type, gives the maximum value.
+ *
+ * @note The function of the C++26 standard also adds signed integers.
+ *
+ * @param lhs the first integer.
+ * @param rhs the second integer.
+ *
+ * @return the sum, or the maximum value of the type.
+ */
+template< typename T >
+constexpr auto saturating_add( T lhs, T rhs ) noexcept -> std::enable_if_t< std::is_unsigned< T >::value, T > {
+    return lhs > std::numeric_limits< T >::max() - rhs
+               ? std::numeric_limits< T >::max()
+               : static_cast< T >( lhs + rhs );
+}
+
+/**
+ * @brief Subtracts two unsigned integers. If the second integer is more than the first integer, gives 0.
+ *
+ * @note The function of the C++26 standard also subtracts signed integers.
+ *
+ * @param lhs the integer to subtract from.
+ * @param rhs the integer to subtract.
+ *
+ * @return the difference, or 0.
+ */
+template< typename T >
+constexpr auto saturating_sub( T lhs, T rhs ) noexcept -> std::enable_if_t< std::is_unsigned< T >::value, T > {
+    return lhs > rhs ? static_cast< T >( lhs - rhs ) : T{ 0 };
+}
+
 #undef CPP14_CONSTEXPR
 
 } // namespace cpp26

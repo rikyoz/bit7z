@@ -17,7 +17,9 @@
 
 using bit7z::cpp20::cmp_greater;
 using bit7z::cpp20::cmp_greater_equal;
+using bit7z::cpp26::saturating_add;
 using bit7z::cpp26::saturating_cast;
+using bit7z::cpp26::saturating_sub;
 
 /* unsigned -> unsigned */
 TEMPLATE_TEST_CASE(
@@ -405,5 +407,70 @@ TEMPLATE_TEST_CASE(
         REQUIRE( saturating_cast< std::int64_t >( maxValue ) == maxDestinationValue );
     } else {
         REQUIRE( saturating_cast< std::int64_t >( maxValue ) == maxValue );
+    }
+}
+
+TEMPLATE_TEST_CASE(
+    "util: Saturating addition of unsigned integers",
+    "[util][saturating_add]",
+    std::uint8_t,
+    std::uint16_t,
+    std::uint32_t,
+    std::uint64_t
+) {
+    constexpr TestType zero{ 0u };
+    constexpr TestType one{ 1u };
+    constexpr TestType maxValue{ std::numeric_limits< TestType >::max() };
+    constexpr TestType almostMaxValue{ maxValue - 1u };
+
+    static_assert( saturating_add( maxValue, one ) == maxValue, "Constant expressions can use saturating_add" );
+
+    SECTION( "The sum is in the range of the type" ) {
+        REQUIRE( saturating_add( zero, zero ) == zero );
+        REQUIRE( saturating_add( TestType{ 40u }, TestType{ 2u } ) == TestType{ 42u } );
+        REQUIRE( saturating_add( maxValue, zero ) == maxValue );
+        REQUIRE( saturating_add( zero, maxValue ) == maxValue );
+        REQUIRE( saturating_add( almostMaxValue, one ) == maxValue );
+        REQUIRE( saturating_add( one, almostMaxValue ) == maxValue );
+    }
+
+    SECTION( "The sum is more than the maximum value of the type" ) {
+        REQUIRE( saturating_add( maxValue, one ) == maxValue );
+        REQUIRE( saturating_add( one, maxValue ) == maxValue );
+        REQUIRE( saturating_add( almostMaxValue, TestType{ 2u } ) == maxValue );
+        REQUIRE( saturating_add( maxValue, maxValue ) == maxValue );
+    }
+}
+
+TEMPLATE_TEST_CASE(
+    "util: Saturating subtraction of unsigned integers",
+    "[util][saturating_sub]",
+    std::uint8_t,
+    std::uint16_t,
+    std::uint32_t,
+    std::uint64_t
+) {
+    constexpr TestType zero{ 0u };
+    constexpr TestType one{ 1u };
+    constexpr TestType maxValue{ std::numeric_limits< TestType >::max() };
+    constexpr TestType almostMaxValue{ maxValue - 1u };
+
+    static_assert( saturating_sub( zero, one ) == zero, "Constant expressions can use saturating_sub" );
+
+    SECTION( "The difference is in the range of the type" ) {
+        REQUIRE( saturating_sub( zero, zero ) == zero );
+        REQUIRE( saturating_sub( TestType{ 44u }, TestType{ 2u } ) == TestType{ 42u } );
+        REQUIRE( saturating_sub( one, one ) == zero );
+        REQUIRE( saturating_sub( maxValue, zero ) == maxValue );
+        REQUIRE( saturating_sub( maxValue, one ) == almostMaxValue );
+        REQUIRE( saturating_sub( maxValue, almostMaxValue ) == one );
+        REQUIRE( saturating_sub( maxValue, maxValue ) == zero );
+    }
+
+    SECTION( "The second integer is more than the first integer" ) {
+        REQUIRE( saturating_sub( zero, one ) == zero );
+        REQUIRE( saturating_sub( one, TestType{ 2u } ) == zero );
+        REQUIRE( saturating_sub( zero, maxValue ) == zero );
+        REQUIRE( saturating_sub( almostMaxValue, maxValue ) == zero );
     }
 }

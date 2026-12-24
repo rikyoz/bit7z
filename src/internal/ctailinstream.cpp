@@ -13,6 +13,7 @@
 #include "internal/ctailinstream.hpp"
 
 #include "bitexception.hpp"
+#include "internal/cpp26.hpp"
 #include "internal/seekorigin.hpp"
 #include "internal/util.hpp"
 
@@ -35,7 +36,7 @@ CTailInStream::CTailInStream( IInStream* baseStream, std::uint64_t offset )
         }
         return size;
     }();
-    mSize = offset < baseSize ? baseSize - offset : 0;
+    mSize = cpp26::saturating_sub( baseSize, offset );
 }
 
 COM_DECLSPEC_NOTHROW

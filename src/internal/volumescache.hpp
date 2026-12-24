@@ -17,6 +17,8 @@
 #include <type_traits>
 
 #ifndef _WIN32
+#include "internal/cpp26.hpp"
+
 #include <climits> // For _POSIX_OPEN_MAX
 #include <unistd.h>
 #endif
@@ -75,9 +77,7 @@ auto openHandlesThreshold() -> std::size_t {
 #endif
     }
     const auto availableOpenHandles = static_cast< std::size_t >( systemMaxOpenHandles );
-    const auto result = availableOpenHandles > kHandlesReserve
-                            ? ( availableOpenHandles - kHandlesReserve ) / kProcessingTasks
-                            : 1;
+    const auto result = cpp26::saturating_sub( availableOpenHandles, kHandlesReserve ) / kProcessingTasks;
     return std::max( result, kMinOpenHandles );
 }
 

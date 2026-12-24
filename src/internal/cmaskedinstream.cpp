@@ -12,22 +12,18 @@
 
 #include "internal/cmaskedinstream.hpp"
 
+#include "internal/cpp26.hpp"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
-#include <limits>
 
 namespace bit7z {
 
 CMaskedInStream::CMaskedInStream( IInStream* baseStream, std::uint64_t maskOffset, std::uint64_t maskSize )
     : mBaseStream{ baseStream },
       mMaskStart{ maskOffset },
-      // If the mask continues after the maximum position, the mask stops at the maximum position.
-      mMaskEnd{
-          maskSize > ( std::numeric_limits< std::uint64_t >::max )() - maskOffset
-              ? ( std::numeric_limits< std::uint64_t >::max )()
-              : maskOffset + maskSize
-      } {}
+      mMaskEnd{ cpp26::saturating_add( maskOffset, maskSize ) } {}
 
 COM_DECLSPEC_NOTHROW
 STDMETHODIMP CMaskedInStream::Read( void* data, UInt32 size, UInt32* processedSize ) noexcept {
@@ -43,9 +39,8 @@ STDMETHODIMP CMaskedInStream::Read( void* data, UInt32 size, UInt32* processedSi
 
     // Also after a read error, the bytes that the base stream gave must not show the data of the mask.
     // The function changes only the first size bytes of data, also if the base stream gives an incorrect bytesRead.
-    constexpr auto kMaxPosition = ( std::numeric_limits< std::uint64_t >::max )();
     const std::uint64_t dataSize = ( std::min )( bytesRead, size );
-    const std::uint64_t readEnd = dataSize > kMaxPosition - readStart ? kMaxPosition : readStart + dataSize;
+    const auto readEnd = cpp26::saturating_add< std::uint64_t >( readStart, dataSize );
     const std::uint64_t zeroStart = std::max< std::uint64_t >( readStart, mMaskStart );
     const std::uint64_t zeroEnd = ( std::min )( readEnd, mMaskEnd );
     if ( zeroStart < zeroEnd ) {
