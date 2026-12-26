@@ -64,6 +64,11 @@ body:
       label: 7-zip version
       multiple: true
       options:
+        - v26.06
+        - v26.05
+        - v26.04
+        - v26.03
+        - v26.02
         - v26.01
         - v26.00
         - v25.01
