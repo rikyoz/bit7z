@@ -644,7 +644,7 @@ TEST_CASE( "formatdetect: Format detection of AppImage files", "[formatdetect]" 
     // The SquashFS format handler can decode zstd data from 7-Zip 24.05.
     // The Zstd format handler is also new in 7-Zip 24.05, and the two format handlers use the same zstd decoder.
     // Thus, if the loaded 7-Zip library does not have the Zstd format handler, we do not test the zstd image.
-    if ( test.usesZstd && !test::sevenzipLib().isFormatSupported( BitFormat::Zstd ) ) {
+    if ( test.usesZstd && !test::sevenzipLib().isFormatReadable( BitFormat::Zstd ) ) {
         WARN( "Skipped " << Catch::StringMaker< tstring >::convert( test.name )
               << ": the loaded 7-Zip library has no Zstd format handler." );
         return;

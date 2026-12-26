@@ -111,8 +111,8 @@ auto probeArchiveObject( LibrarySymbol creator, const BitInFormat& format, const
 }
 } // namespace
 
-auto Bit7zLibrary::isFormatSupported( const BitInFormat& format ) const -> bool {
-    return probeArchiveObject< IInArchive >( mCreateObjectFunc, format, "Failed to check if the format is supported" );
+auto Bit7zLibrary::isFormatReadable( const BitInFormat& format ) const -> bool {
+    return probeArchiveObject< IInArchive >( mCreateObjectFunc, format, "Failed to check if the format is readable" );
 }
 
 auto Bit7zLibrary::isFormatWritable( const BitInFormat& format ) const -> bool {

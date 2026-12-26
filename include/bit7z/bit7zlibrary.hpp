@@ -121,7 +121,7 @@ class Bit7zLibrary final {
          * @return true if the library can read archives of the given format, false otherwise.
          */
         BIT7Z_NODISCARD
-        auto isFormatSupported( const BitInFormat& format ) const -> bool;
+        auto isFormatReadable( const BitInFormat& format ) const -> bool;
 
         /**
          * @brief Checks whether the loaded library can create and update archives of the given format.

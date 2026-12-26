@@ -95,27 +95,27 @@ TEST_CASE( "Bit7zLibrary: Getting the version of the library", "[bit7zlibrary]" 
     }
 }
 
-TEST_CASE( "Bit7zLibrary: Checking whether a format is supported or writable", "[bit7zlibrary]" ) {
+TEST_CASE( "Bit7zLibrary: Checking whether a format is readable or writable", "[bit7zlibrary]" ) {
     const auto& lib = sevenzipLib();
 
-    REQUIRE( lib.isFormatSupported( BitFormat::SevenZip ) );
+    REQUIRE( lib.isFormatReadable( BitFormat::SevenZip ) );
     REQUIRE( lib.isFormatWritable( BitFormat::SevenZip ) );
 
-    REQUIRE( lib.isFormatSupported( BitFormat::Zip ) );
+    REQUIRE( lib.isFormatReadable( BitFormat::Zip ) );
     REQUIRE( lib.isFormatWritable( BitFormat::Zip ) );
 
     // The ISO handler of 7-Zip is read-only: the library can open ISO images, but it cannot create them.
-    REQUIRE( lib.isFormatSupported( BitFormat::Iso ) );
+    REQUIRE( lib.isFormatReadable( BitFormat::Iso ) );
     REQUIRE_FALSE( lib.isFormatWritable( BitFormat::Iso ) );
 
     // No 7-Zip archive handler uses this ID, so no library can support it.
     const BitInFormat unknownFormat{ 0x7F };
-    REQUIRE_FALSE( lib.isFormatSupported( unknownFormat ) );
+    REQUIRE_FALSE( lib.isFormatReadable( unknownFormat ) );
     REQUIRE_FALSE( lib.isFormatWritable( unknownFormat ) );
 
 #ifdef BIT7Z_AUTO_FORMAT
     // BitFormat::Auto is not an actual archive handler of the library.
-    REQUIRE_FALSE( lib.isFormatSupported( BitFormat::Auto ) );
+    REQUIRE_FALSE( lib.isFormatReadable( BitFormat::Auto ) );
 #endif
 }
 
