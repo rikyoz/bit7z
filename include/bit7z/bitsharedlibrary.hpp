@@ -69,6 +69,9 @@ class BitSharedLibrary {
         ~BitSharedLibrary();
 
         BIT7Z_NODISCARD
+        auto tryGetSymbol( const char* symbolName ) const noexcept -> LibrarySymbol;
+
+        BIT7Z_NODISCARD
         auto getSymbol( const char* symbolName ) const -> LibrarySymbol;
 
         template<
@@ -79,6 +82,16 @@ class BitSharedLibrary {
         auto getFunction( const char* symbolName ) const -> Function {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
             return reinterpret_cast< Function >( getSymbol( symbolName ) );
+        }
+
+        template<
+            typename Function,
+            typename = typename std::enable_if< is_function_pointer< Function >::value >::type
+        >
+        BIT7Z_NODISCARD
+        auto tryGetFunction( const char* symbolName ) const noexcept -> Function {
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+            return reinterpret_cast< Function >( tryGetSymbol( symbolName ) );
         }
 
     private:

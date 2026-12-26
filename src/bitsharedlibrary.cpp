@@ -51,8 +51,12 @@ BitSharedLibrary::~BitSharedLibrary() {
     FreeLibrary( mLibrary );
 }
 
+auto BitSharedLibrary::tryGetSymbol( const char* symbolName ) const noexcept -> LibrarySymbol {
+    return GetProcAddress( mLibrary, symbolName );
+}
+
 auto BitSharedLibrary::getSymbol( const char* symbolName ) const -> LibrarySymbol {
-    auto* const symbol = GetProcAddress( mLibrary, symbolName );
+    auto* const symbol = tryGetSymbol( symbolName );
     if ( symbol == nullptr ) {
         throw BitException( "Failed to get the function symbol", ERROR_CODE( std::errc::invalid_seek ) );
     }

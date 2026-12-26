@@ -39,6 +39,7 @@ set(
         src/test_bitnestedarchivereader.cpp
         src/test_bitoutputarchive.cpp
         src/test_bitpropvariant.cpp
+        src/test_bitsharedlibrary.cpp
         src/test_bitstreamcompressor.cpp
         src/test_bitstreamextractor.cpp
 )
