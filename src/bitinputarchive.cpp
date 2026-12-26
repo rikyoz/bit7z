@@ -241,7 +241,7 @@ auto BitInputArchive::tryOpenSfxArchive(
     IInStream* inStream,
     OpenCallback* openCallback,
     const fs::path& name
-) -> IInArchive* {
+) -> CMyComPtr< IInArchive > {
     // Note: Nsis must be the first candidate. An NSIS installer can store archives of the other formats
     // without compression, and the handlers of these formats can find these archives in the installer.
     // Note 2: Zip must be the last candidate, as its handler matches any PK record within the search limit.
@@ -263,7 +263,7 @@ auto BitInputArchive::tryOpenSfxArchive(
         inStream->Seek( 0, STREAM_SEEK_SET, nullptr );
         if ( sfxArchive->Open( inStream, &kSfxSearchLimit, openCallback ) == S_OK ) {
             mDetectedFormat = sfxFormat;
-            return sfxArchive.Detach();
+            return sfxArchive;
         }
         if ( openCallback->passwordWasAsked() ) {
             // The handler found an embedded archive but needs a password to open it: stop searching.
@@ -295,7 +295,7 @@ auto BitInputArchive::tryOpenStreamStart(
     IInStream* inStream,
     OpenCallback* openCallback,
     const fs::path& name
-) -> IInArchive* {
+) -> CMyComPtr< IInArchive > {
     try {
         const BitInFormat& format = detectFormatFromSignature( inStream );
         if ( isExecutableFormat( format ) ) {
@@ -304,7 +304,7 @@ auto BitInputArchive::tryOpenStreamStart(
         CMyComPtr< IInArchive > archive = mArchiveHandler.library().initInArchive( format );
         if ( openInputArchive( archive, inStream, ArchiveStartOffset::FileStart, openCallback ) == S_OK ) {
             mDetectedFormat = &format;
-            return archive.Detach();
+            return archive;
         }
     } catch ( const BitException& ) {
         // The stream has no known signature, or the loaded 7-Zip library does not have the format handler.
@@ -350,7 +350,7 @@ auto BitInputArchive::tryOpenMainSubfile(
     IInArchive* exeArchive,
     OpenCallback* openCallback,
     const fs::path& name
-) -> IInArchive* {
+) -> CMyComPtr< IInArchive > {
     std::uint32_t subfileIndex = 0;
     CMyComPtr< IInStream > subfileStream;
     try {
@@ -387,7 +387,7 @@ auto BitInputArchive::tryOpenMainSubfile(
  *
  * @return the opened ISO image, or nullptr if the stream does not open as an ISO image.
  */
-auto BitInputArchive::tryOpenIsoImage( IInStream* inStream, OpenCallback* openCallback ) -> IInArchive* {
+auto BitInputArchive::tryOpenIsoImage( IInStream* inStream, OpenCallback* openCallback ) -> CMyComPtr< IInArchive > {
     CMyComPtr< IInArchive > isoArchive;
     try {
         isoArchive = mArchiveHandler.library().initInArchive( BitFormat::Iso );
@@ -400,7 +400,7 @@ auto BitInputArchive::tryOpenIsoImage( IInStream* inStream, OpenCallback* openCa
         return nullptr;
     }
     mDetectedFormat = &BitFormat::Iso;
-    return isoArchive.Detach();
+    return isoArchive;
 }
 
 /**
@@ -449,9 +449,9 @@ auto BitInputArchive::tryOpenElfPayload(
     OpenCallback* openCallback,
     const fs::path& name,
     std::uint64_t payloadOffset
-) -> IInArchive* {
+) -> CMyComPtr< IInArchive > {
     const auto payloadStream = bit7z::make_com< CTailInStream, IInStream >( inStream, payloadOffset );
-    IInArchive* payloadArchive = tryOpenStreamStart( payloadStream, openCallback, name );
+    const auto payloadArchive = tryOpenStreamStart( payloadStream, openCallback, name );
     if ( payloadArchive != nullptr ) {
         mArchiveStreamOffset = payloadOffset;
     }
@@ -483,7 +483,7 @@ auto BitInputArchive::openExecutableArchive(
     // If the size of the executable is not available, the executable possibly has a tail.
     bool hasTail = true;
     if ( *mDetectedFormat == BitFormat::Elf ) {
-        IInArchive* payloadArchive = nullptr;
+        CMyComPtr< IInArchive > payloadArchive;
         const ElfPaddingType paddingType = detectElfPaddingType( inStream );
         if ( paddingType == ElfPaddingType::AppImage1 ) {
             // A type 1 AppImage is an ISO image, with the executable in its system area.
@@ -507,7 +507,7 @@ auto BitInputArchive::openExecutableArchive(
             }
         }
         if ( payloadArchive != nullptr ) {
-            archive.Attach( payloadArchive );
+            archive = payloadArchive;
             return S_OK;
         }
     }
@@ -515,9 +515,9 @@ auto BitInputArchive::openExecutableArchive(
     // Like 7-Zip, we do not examine an ELF executable without a tail for an SFX archive.
     // An archive in the data of such an executable (e.g., in an ELF section) is a part of the executable.
     if ( hasTail ) {
-        IInArchive* sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
+        const auto sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
         if ( sfxArchive != nullptr ) {
-            archive.Attach( sfxArchive ); // We own the reference that tryOpenSfxArchive gives.
+            archive = sfxArchive;
             return S_OK;
         }
     }
@@ -532,11 +532,10 @@ auto BitInputArchive::openExecutableArchive(
 
     // Of the format handlers of the executables, only the PE format handler gives a main subfile.
     if ( *mDetectedFormat == BitFormat::Pe ) {
-        IInArchive* subfileArchive = tryOpenMainSubfile( archive, openCallback, name );
+        const auto subfileArchive = tryOpenMainSubfile( archive, openCallback, name );
         if ( subfileArchive != nullptr ) {
-            // Attach() releases the format handler of the executable.
             // The subfile stream keeps a reference to the data that it reads (the format handler or the input stream).
-            archive.Attach( subfileArchive );
+            archive = subfileArchive;
         }
     }
     return S_OK;
