@@ -12,16 +12,21 @@
 
 #include <catch2/catch.hpp>
 
+#include "utils/exception.hpp"
 #include "utils/shared_lib.hpp"
 
-#ifndef _WIN32
-#include "utils/exception.hpp"
-#endif
-
 #include <bit7z/bit7zlibrary.hpp>
+#include <bit7z/bitcompressionmethod.hpp>
+#include <bit7z/biterror.hpp>
 #include <bit7z/bitexception.hpp>
 #include <bit7z/bitformat.hpp>
+#include <bit7z/bitsharedlibrary.hpp>
 #include <bit7z/bittypes.hpp>
+
+#ifdef _WIN32
+#include <winver.h>
+#include <vector>
+#endif
 
 #include <system_error>
 
@@ -67,6 +72,29 @@ TEST_CASE( "Bit7zLibrary: Set 7-zip to use the large page mode", "[bit7zlibrary]
     REQUIRE_NOTHROW( lib.useLargePages() );
 }
 
+namespace {
+// Note: 7-Zip 23.01 is the first version exporting the GetModuleProp function used by Bit7zLibrary::version().
+auto isAtLeast2301( const SevenzipLibVersion& version ) -> bool {
+    return version.major > 23 || ( version.major == 23 && version.minor >= 1 );
+}
+} // namespace
+
+TEST_CASE( "Bit7zLibrary: Getting the version of the library", "[bit7zlibrary]" ) {
+    const auto& lib = sevenzipLib();
+
+    const BitSharedLibrary sharedLib{ sevenzipLibPath() };
+    if ( sharedLib.tryGetSymbol( "GetModuleProp" ) == nullptr ) {
+        // 7-Zip < 23.01 or p7zip: the library doesn't expose its version.
+        REQUIRE_THROWS_CODE( lib.version(), BitError::UnsupportedOperation );
+    } else {
+        SevenzipLibVersion version{};
+        REQUIRE_NOTHROW( version = lib.version() );
+        INFO( "Library version: " << version.major << "." << version.minor )
+        REQUIRE( isAtLeast2301( version ) );
+        REQUIRE( version.minor < 100 ); // 7-Zip's minor version numbers always have at most two digits.
+    }
+}
+
 TEST_CASE( "Bit7zLibrary: Checking whether a format is supported or writable", "[bit7zlibrary]" ) {
     const auto& lib = sevenzipLib();
 
@@ -90,6 +118,54 @@ TEST_CASE( "Bit7zLibrary: Checking whether a format is supported or writable", "
     REQUIRE_FALSE( lib.isFormatSupported( BitFormat::Auto ) );
 #endif
 }
+
+#ifdef _WIN32
+namespace {
+// Reads the file version from the VERSIONINFO resource of the given file.
+// 7-Zip's DLLs set it as MY_VER_MAJOR,MY_VER_MINOR,MY_VER_BUILD,0 (see 7-Zip's C/7zVersion.rc),
+// so the most significant DWORD uses the same packing as the version returned by GetModuleProp.
+auto fileVersionOf( const fs::path& filePath ) -> SevenzipLibVersion {
+    const std::wstring path = filePath.wstring();
+
+    DWORD handle = 0;
+    const DWORD infoSize = GetFileVersionInfoSizeW( path.c_str(), &handle );
+    REQUIRE( infoSize != 0 );
+
+    std::vector< BYTE > versionInfo( infoSize );
+    REQUIRE( GetFileVersionInfoW( path.c_str(), 0, infoSize, versionInfo.data() ) != FALSE );
+
+    VS_FIXEDFILEINFO* fileInfo = nullptr;
+    UINT fileInfoSize = 0;
+    REQUIRE(
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+        VerQueryValueW( versionInfo.data(), L"\\", reinterpret_cast< LPVOID* >( &fileInfo ), &fileInfoSize ) != FALSE
+    );
+    REQUIRE( fileInfo != nullptr );
+    REQUIRE( fileInfoSize >= sizeof( VS_FIXEDFILEINFO ) );
+    REQUIRE( fileInfo->dwSignature == 0xFEEF04BDu );
+
+    return { HIWORD( fileInfo->dwFileVersionMS ), LOWORD( fileInfo->dwFileVersionMS ) };
+}
+} // namespace
+
+TEST_CASE( "Bit7zLibrary: The library version matches the DLL's version resource", "[bit7zlibrary]" ) {
+    const fs::path libPath = sevenzipLibPath();
+    INFO( "Library path: " << libPath.string() )
+
+    const auto expectedVersion = fileVersionOf( libPath );
+    INFO( "File version: " << expectedVersion.major << "." << expectedVersion.minor )
+
+    const auto& lib = sevenzipLib();
+    if ( isAtLeast2301( expectedVersion ) ) {
+        SevenzipLibVersion version{};
+        REQUIRE_NOTHROW( version = lib.version() );
+        REQUIRE( version.major == expectedVersion.major );
+        REQUIRE( version.minor == expectedVersion.minor );
+    } else {
+        REQUIRE_THROWS_CODE( lib.version(), BitError::UnsupportedOperation );
+    }
+}
+#endif
 
 } // namespace test
 } // namespace bit7z

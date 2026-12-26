@@ -13,8 +13,10 @@
 #include "bit7zlibrary.hpp"
 
 #include "bitdefines.hpp"
+#include "biterror.hpp"
 #include "bitexception.hpp"
 #include "bitformat.hpp"
+#include "bitpropvariant.hpp"
 #include "bitsharedlibrary.hpp"
 #include "bittypes.hpp"
 #include "bitwindows.hpp"
@@ -41,6 +43,30 @@ void Bit7zLibrary::useLargePages() const {
     if ( res != S_OK ) {
         throw BitException( "Failed to set the large page mode", make_hresult_code( res ) );
     }
+}
+
+auto Bit7zLibrary::version() const -> SevenzipLibVersion {
+    using GetModuleProp = HRESULT(WINAPI*)( PROPID propID, PROPVARIANT *value );
+
+    const auto getModuleProp = mLibrary.tryGetFunction< GetModuleProp >( "GetModuleProp" );
+    if ( getModuleProp == nullptr ) {
+        throw BitException(
+            "The library does not expose its version (7-Zip < 23.01 or p7zip)",
+            make_error_code( BitError::UnsupportedOperation )
+        );
+    }
+
+    // This is the value of NModulePropID::kVersion. We cannot use the enumerator itself, because bit7z
+    // can also be built with the headers of p7zip or 7-Zip < 23.01, which do not declare it.
+    constexpr PROPID kModulePropVersion = 1;
+    BitPropVariant version;
+    const auto res = getModuleProp( kModulePropVersion, &version );
+    if ( res != S_OK ) {
+        throw BitException( "Failed to get the version property", make_hresult_code( res ) );
+    }
+
+    const auto packedVersion = version.getUInt32();
+    return { packedVersion >> 16, packedVersion & 0xFFFF };
 }
 
 using CreateObjectFunc = HRESULT (WINAPI*)( const GUID* clsID, const GUID* interfaceID, void** out );

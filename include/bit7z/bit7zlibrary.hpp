@@ -50,6 +50,14 @@ constexpr auto kDefaultLibrary = "./7z.so";
 #endif
 
 /**
+ * The version of the library.
+ */
+struct SevenzipLibVersion final {
+    std::uint32_t major;
+    std::uint32_t minor;
+};
+
+/**
  * @brief The Bit7zLibrary class allows accessing the basic functionalities provided by the 7z DLLs.
  */
 class Bit7zLibrary final {
@@ -88,6 +96,14 @@ class Bit7zLibrary final {
          * @brief Set the 7-zip shared library to use large memory pages.
          */
         void useLargePages() const;
+
+        /**
+         * @return the version of the library.
+         *
+         * @throws BitException if the library does not expose its version (p7zip, or 7-Zip before 23.01).
+         */
+        BIT7Z_NODISCARD
+        auto version() const -> SevenzipLibVersion;
 
         /**
          * @brief Checks whether the loaded library can read archives of the given format.

@@ -193,7 +193,7 @@ if( WIN32 )
     message( STATUS "Using legacy string encoding for tests: ON" )
     target_sources( ${TESTS_BASE_TARGET} INTERFACE res/encodingLegacy.${RES_EXTENSION} )
     target_compile_definitions( ${TESTS_BASE_TARGET} INTERFACE WIN32_LEAN_AND_MEAN NOMINMAX )
-    target_link_libraries( ${TESTS_BASE_TARGET} INTERFACE shell32 ole32 )
+    target_link_libraries( ${TESTS_BASE_TARGET} INTERFACE shell32 ole32 version )
 endif()
 
 if ( APPLE AND ${CMAKE_SYSTEM_PROCESSOR} STREQUAL "arm64" )
