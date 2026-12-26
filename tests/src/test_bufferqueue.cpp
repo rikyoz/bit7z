@@ -209,6 +209,18 @@ TEST_CASE( "BufferQueue: push gives up once the consumer canceled", "[bufferqueu
     REQUIRE( queue.empty() );
 }
 
+TEST_CASE( "BufferQueue: cancel discards the queued data", "[bufferqueue]" ) {
+    // The consumer does not pop the data after it cancels the queue. Without this, the data stays in memory until the
+    // queue is destroyed.
+    BufferQueue queue{ 1024 };
+    REQUIRE( queue.push( buffer_t( 3, static_cast< byte_t >( 1 ) ) ) );
+    REQUIRE( queue.push( buffer_t( 2, static_cast< byte_t >( 2 ) ) ) );
+
+    queue.cancel();
+
+    REQUIRE( queue.empty() );
+}
+
 // Regression test for the deadlock of a nested archive's reader released before reading a whole item: the
 // extraction filling the queue waited endlessly for space, while the reader's stream waited for the extraction to end.
 TEST_CASE( "BufferQueue: cancel wakes a push waiting for space", "[bufferqueue][regression][threading]" ) {
