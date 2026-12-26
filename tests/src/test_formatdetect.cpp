@@ -374,16 +374,17 @@ TEST_CASE( "formatdetect: Format detection of archive with a wrong extension (Is
 TEST_CASE( "formatdetect: Format detection of an executable with a wrong extension", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" };
 
-    // PE executables given a wrong, concrete (non-executable) extension. Extension-based detection
+    // Executables given a wrong, concrete (non-executable) extension. Extension-based detection
     // guesses the wrong format and fails to open, so bit7z falls back to signature detection and the
-    // SFX scan: an SFX resolves to its embedded archive, a plain executable to the PE wrapper.
+    // SFX scan: an SFX resolves to its embedded archive, a plain executable to the PE or ELF wrapper.
     struct WrongExtensionExe {
         tstring filename;
         const BitInFormat& format;
     };
     const auto test = GENERATE(
         WrongExtensionExe{ BIT7Z_STRING( "wrong_extension_sfx.gz" ), BitFormat::SevenZip }, // embedded archive
-        WrongExtensionExe{ BIT7Z_STRING( "wrong_extension.7z" ), BitFormat::Pe }            // no archive -> wrapper
+        WrongExtensionExe{ BIT7Z_STRING( "wrong_extension.7z" ), BitFormat::Pe },           // no archive -> wrapper
+        WrongExtensionExe{ BIT7Z_STRING( "wrong_extension_elf.7z" ), BitFormat::Elf }       // no archive -> wrapper
     );
 
     DYNAMIC_SECTION( Catch::StringMaker< tstring >::convert( test.filename ) ) {
