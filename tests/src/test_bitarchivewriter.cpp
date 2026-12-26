@@ -107,10 +107,29 @@ TEST_CASE(
 
 #ifndef BIT7Z_USE_SYSTEM_CODEPAGE
 
+namespace {
+auto canStoreFourByteUtf8Names( const BitInOutFormat& format ) -> bool {
+#if !defined( _WIN32 ) && !defined( BIT7Z_BUILD_FOR_P7ZIP )
+    // NOTE: outside Windows, 7-Zip 23.01 and older do not accept the names with 4-byte UTF-8 characters as valid UTF-8.
+    //       Thus, they do not set the UTF-8 flag of the ZIP items, and the names are not correct when read back.
+    //       p7zip does not have this problem.
+    if ( format == BitFormat::Zip ) {
+        try {
+            return test::sevenzipLib().version().major >= 24;
+        } catch ( const BitException& ) {
+            return false; // The library does not expose its version: it is older than 7-Zip 23.01.
+        }
+    }
+#else
+    ( void ) format;
+#endif
+    return true;
+}
+} // namespace
+
 TEST_CASE( "BitArchiveWriter: Creating an archive containing files with Unicode names", "[bitarchivewriter]" ) {
     static const TestDirectory testDir{ test_filesystem_dir };
 
-#if defined( BIT7Z_7ZIP_VERSION_MAJOR ) && BIT7Z_7ZIP_VERSION_MAJOR >= 24
     const auto testFormat = GENERATE(
         as< TestOutputFormat >(),
         TestOutputFormat{ "7z", BitFormat::SevenZip },
@@ -118,14 +137,10 @@ TEST_CASE( "BitArchiveWriter: Creating an archive containing files with Unicode 
         TestOutputFormat{ "wim", BitFormat::Wim },
         TestOutputFormat{ "zip", BitFormat::Zip }
     );
-#else
-    const auto testFormat = GENERATE(
-        as< TestOutputFormat >(),
-        TestOutputFormat{ "7z", BitFormat::SevenZip },
-        TestOutputFormat{ "tar", BitFormat::Tar },
-        TestOutputFormat{ "wim", BitFormat::Wim }
-    );
-#endif
+
+    if ( !canStoreFourByteUtf8Names( testFormat.format ) ) {
+        return;
+    }
 
     DYNAMIC_SECTION( "Archive format: " << testFormat.extension ) {
         constexpr auto renamedName = BIT7Z_STRING( "𤭢.svg" );
