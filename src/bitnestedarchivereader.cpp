@@ -296,11 +296,12 @@ auto BitNestedArchiveReader::itemProperty( std::uint32_t index, BitProperty prop
         );
     }
 
-    return withReentrancyGuard( [ this, index, property ]() -> BitPropVariant {
-        const auto result = mNestedArchive.itemProperty( index, property );
+    BitPropVariant result;
+    runOperation( [ this, index, property, &result ]() -> void {
+        result = mNestedArchive.itemProperty( index, property );
         mLastReadItem = index;
-        return result;
     }, index );
+    return result;
 }
 
 auto BitNestedArchiveReader::itemsCount() const -> std::uint32_t {
@@ -332,53 +333,55 @@ auto BitNestedArchiveReader::itemsCount() const -> std::uint32_t {
 }
 
 auto BitNestedArchiveReader::items() const -> std::vector< BitArchiveItemInfo > {
-    const ReentrancyGuard reentrancyGuard{ mOperationInProgress };
-    reopenIfNeeded();
-
     std::vector< BitArchiveItemInfo > result;
-
-    /* The TAR format always reports std::numeric_limits< std::uint32_t >::max()
-     * as itemsCount() when the archive is opened sequentially.
-     * Other formats that support sequential opening only support single file compression.
-     * Therefore:
-     * - For TAR archives, we don't know the actual number of items in the archive,
-     *   so we can't reserve space in the vector (as we do in BitArchiveReader::items()),
-     *   and we stop when we encounter the first item not reporting the BitProperty::IsDir property.
-     * - For other archives, we stop when we reach itemsCount() (most likely one) items added to the vector. */
-    const auto itemsCount = mNestedArchive.itemsCount();
-    if ( itemsCount < kItemsCountUnset ) {
-        result.reserve( static_cast< std::size_t >( itemsCount ) );
-    }
-
-    for ( const auto& item : mNestedArchive ) {
-        if ( !item.hasProperty( BitProperty::IsDir ) ) {
-            mLastReadItem = item.index();
-            return result;
+    runOperation( [ this, &result ]() -> void {
+        /* The TAR format always reports std::numeric_limits< std::uint32_t >::max()
+         * as itemsCount() when the archive is opened sequentially.
+         * Other formats that support sequential opening only support single file compression.
+         * Therefore:
+         * - For TAR archives, we don't know the actual number of items in the archive,
+         *   so we can't reserve space in the vector (as we do in BitArchiveReader::items()),
+         *   and we stop when we encounter the first item not reporting the BitProperty::IsDir property.
+         * - For other archives, we stop when we reach itemsCount() (most likely one) items added to the vector. */
+        const auto itemsCount = mNestedArchive.itemsCount();
+        if ( itemsCount < kItemsCountUnset ) {
+            result.reserve( static_cast< std::size_t >( itemsCount ) );
         }
 
-        result.emplace_back( item );
-    }
+        for ( const auto& item : mNestedArchive ) {
+            if ( !item.hasProperty( BitProperty::IsDir ) ) {
+                mLastReadItem = item.index();
+                break;
+            }
+
+            result.emplace_back( item );
+        }
+    } );
     return result;
 }
 
 void BitNestedArchiveReader::extractTo( const tstring& outDir ) const {
-    withReentrancyGuard( [ this, &outDir ]() -> void { mNestedArchive.extractTo( outDir ); } );
+    runOperation( [ this, &outDir ]() -> void {
+        mNestedArchive.extractTo( outDir );
+    } );
 }
 
 void BitNestedArchiveReader::extractTo( const tstring& outDir, FilterCallback filterCallback ) const {
-    withReentrancyGuard( [ this, &outDir, &filterCallback ]() -> void {
+    runOperation( [ this, &outDir, &filterCallback ]() -> void {
         mNestedArchive.extractTo( outDir, std::move( filterCallback ) );
     } );
 }
 
 void BitNestedArchiveReader::extractTo( const tstring& outDir, RenameCallback renameCallback ) const {
-    withReentrancyGuard( [ this, &outDir, &renameCallback ]() -> void {
+    runOperation( [ this, &outDir, &renameCallback ]() -> void {
         mNestedArchive.extractTo( outDir, std::move( renameCallback ) );
     } );
 }
 
 void BitNestedArchiveReader::extractTo( std::map< tstring, buffer_t >& outMap ) const {
-    withReentrancyGuard( [ this, &outMap ]() -> void { mNestedArchive.extractTo( outMap ); } );
+    runOperation( [ this, &outMap ]() -> void {
+        mNestedArchive.extractTo( outMap );
+    } );
 }
 
 void BitNestedArchiveReader::extractTo( ItemBufferCallback callback, FilterCallback filterCallback ) const {
@@ -387,13 +390,15 @@ void BitNestedArchiveReader::extractTo( ItemBufferCallback callback, FilterCallb
     // buffers), an empty FilterCallback is a valid "extract every item, skip none" default.
     requireCallbackForExtraction( callback );
 
-    withReentrancyGuard( [ this, &callback, &filterCallback ]() -> void {
+    runOperation( [ this, &callback, &filterCallback ]() -> void {
         mNestedArchive.extractTo( std::move( callback ), std::move( filterCallback ) );
     } );
 }
 
 void BitNestedArchiveReader::test() const {
-    withReentrancyGuard( [ this ]() -> void { mNestedArchive.test(); } );
+    runOperation( [ this ]() -> void {
+        mNestedArchive.test();
+    } );
 }
 
 auto BitNestedArchiveReader::openCount() const -> std::size_t {
@@ -426,13 +431,10 @@ void BitNestedArchiveReader::reopenIfNeeded( std::uint32_t index ) const {
 }
 
 template< typename Operation >
-auto BitNestedArchiveReader::withReentrancyGuard(
-    Operation&& operation,
-    std::uint32_t index
-) const -> decltype( operation() ) {
+void BitNestedArchiveReader::runOperation( Operation&& operation, std::uint32_t index ) const {
     const ReentrancyGuard reentrancyGuard{ mOperationInProgress };
     reopenIfNeeded( index );
-    return std::forward< Operation >( operation )();
+    std::forward< Operation >( operation )();
 }
 
 auto BitNestedArchiveReader::needReopen( std::uint32_t index ) const noexcept -> bool {
