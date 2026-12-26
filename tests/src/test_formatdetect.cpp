@@ -419,7 +419,9 @@ TEST_CASE( "formatdetect: Format detection of PE SFX archives", "[formatdetect]"
         // The installer is signed. The signature removes the tail of the PE file, but bit7z must still detect Nsis.
         TestInputFormat{ "nsis_signed.exe", BitFormat::Nsis },
         // The installer stores a ZIP archive without compression: bit7z must detect Nsis, not Zip.
-        TestInputFormat{ "nsis_stored_zip.exe", BitFormat::Nsis }
+        TestInputFormat{ "nsis_stored_zip.exe", BitFormat::Nsis },
+        // The search for SFX archives does not include Xz: bit7z finds the archive only in the main subfile.
+        TestInputFormat{ "xz_signed.exe", BitFormat::Xz }
     );
 
     DYNAMIC_SECTION( test.extension ) {
@@ -431,20 +433,42 @@ TEST_CASE( "formatdetect: Format detection of PE SFX archives", "[formatdetect]"
     }
 }
 
+TEST_CASE( "formatdetect: A PE executable with a main subfile that bit7z does not open", "[formatdetect]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "sfx" / "exe" };
+
+    const auto filename = GENERATE(
+        as< std::string >(),
+        // 7-Zip opens the ELF executable in the main subfile. bit7z does not open an executable in the main subfile.
+        "sfx.elf_signed.exe",
+        // The main subfile is a JPEG image.
+        "sfx.data_signed.exe"
+    );
+
+    DYNAMIC_SECTION( filename ) {
+        REQUIRE_LOAD_FILE( fileBuffer, filename );
+        const BitArchiveReader reader{ test::sevenzipLib(), fileBuffer };
+        REQUIRE( reader.detectedFormat() == BitFormat::Pe );
+        REQUIRE( reader.itemsCount() > 0 );
+    }
+}
+
 TEST_CASE( "formatdetect: Format detection of encrypted SFX archives", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "sfx" / "exe" };
 
     const auto test = GENERATE(
         TestInputFormat{ "7z.exe",  BitFormat::SevenZip },
-        TestInputFormat{ "rar.exe", BitFormat::Rar5 }
+        TestInputFormat{ "rar.exe", BitFormat::Rar5 },
+        // The archive starts after the first 8 MiB of the file, where the search for SFX archives stops:
+        // bit7z finds the archive only in the main subfile.
+        TestInputFormat{ "7z_signed_large.exe", BitFormat::SevenZip }
     );
 
     DYNAMIC_SECTION( test.extension ) {
         REQUIRE_LOAD_FILE( sfxBuffer, "encrypted_sfx." + test.extension );
 
         SECTION( "Without a password, opening reports an encrypted-archive error" ) {
-            // The SFX scan finds the embedded header-encrypted archive; its handler asks for a password
-            // during Open, so tryOpenSfxArchive stops and surfaces an encrypted-open error.
+            // bit7z finds the embedded header-encrypted archive; its handler asks for a password
+            // during Open, so bit7z stops and surfaces an encrypted-open error.
             REQUIRE_THROWS_CODE(
                 BitArchiveReader( test::sevenzipLib(), sfxBuffer ),
                 make_error_code( OperationResult::OpenErrorEncrypted )
@@ -460,6 +484,7 @@ TEST_CASE( "formatdetect: Format detection of encrypted SFX archives", "[formatd
             };
             REQUIRE( reader.detectedFormat() == test.format );
             REQUIRE( reader.itemsCount() > 0 );
+            REQUIRE_NOTHROW( reader.test() );
         }
     }
 }
@@ -677,6 +702,8 @@ TEST_CASE( "formatdetect: Offset of the archive in an executable", "[formatdetec
         ArchiveOffset{ "sfx/elf/sfx.zip_adjusted.elf", BitFormat::Zip, 0 },
         ArchiveOffset{ "sfx/exe/sfx.7z.exe", BitFormat::SevenZip, 214528 },
         ArchiveOffset{ "sfx/exe/sfx.zip.exe", BitFormat::Zip, 64000 },
+        // The archive is at the start of the main subfile, and its offset is relative to the main subfile.
+        ArchiveOffset{ "sfx/exe/sfx.xz_signed.exe", BitFormat::Xz, 0 },
         ArchiveOffset{ "valid/valid.7z", BitFormat::SevenZip, 0 }
     );
 

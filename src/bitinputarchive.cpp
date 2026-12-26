@@ -279,23 +279,78 @@ auto BitInputArchive::tryOpenSfxArchive(
 }
 
 /**
- * @brief Tries to open the main subfile of an opened executable as a CAB archive.
+ * @brief Tries to open the archive at the start of a stream, but not if it is an executable.
  *
- * In some SFX archives (e.g., IExpress), the CAB archive is a resource of the executable.
- * From 7-Zip 26.06, the Cab handler opens a CAB archive only if the stream starts with the archive.
- * Because of this, tryOpenSfxArchive does not find these CAB archives.
- * Like 7-Zip, we open the main subfile of the executable.
- * If the CAB archive opens, this function sets mDetectedFormat.
+ * If the archive opens, this function sets mDetectedFormat.
  *
- * @note If the main subfile and the Cab handler are available, openCallback stays in sub-archive mode,
+ * @param inStream     the stream that possibly starts with an archive. Its position must be at the start.
+ * @param openCallback the callback that gives the volumes and the password to the format handlers.
+ * @param name         the archive path, for the exception message.
+ *
+ * @return the opened archive, or nullptr if no archive opens at the start of the stream.
+ *
+ * @throws BitException if the format handler finds an encrypted archive but cannot open it.
+ */
+auto BitInputArchive::tryOpenStreamStart(
+    IInStream* inStream,
+    OpenCallback* openCallback,
+    const fs::path& name
+) -> IInArchive* {
+    try {
+        const BitInFormat& format = detectFormatFromSignature( inStream );
+        if ( isExecutableFormat( format ) ) {
+            return nullptr;
+        }
+        CMyComPtr< IInArchive > archive = mArchiveHandler.library().initInArchive( format );
+        if ( openInputArchive( archive, inStream, ArchiveStartOffset::FileStart, openCallback ) == S_OK ) {
+            mDetectedFormat = &format;
+            return archive.Detach();
+        }
+    } catch ( const BitException& ) {
+        // The stream has no known signature, or the loaded 7-Zip library does not have the format handler.
+        return nullptr;
+    }
+    if ( openCallback->passwordWasAsked() ) {
+        // The archive is encrypted, and the format handler cannot open it without a password.
+        throw BitException(
+            "Could not open the archive",
+            make_error_code( OperationResult::OpenErrorEncrypted ),
+            pathToTstring( name )
+        );
+    }
+    return nullptr;
+}
+
+/**
+ * @brief Tries to open the archive in the main subfile of an opened executable, like 7-Zip.
+ *
+ * The format handler of the executable selects the main subfile: usually, it is the largest part of the file
+ * that is not the code or the usual data of the executable. For example:
+ * - a resource (e.g., the CAB archive of an IExpress installer);
+ * - the data between the executable and its certificate (e.g., the archive of a signed installer).
+ *
+ * The main subfile can start after the first 8 MiB of the file: tryOpenSfxArchive does not find an archive there.
+ * Also, some format handlers open an archive only if the stream starts with the archive
+ * (e.g., the Cab handler from 7-Zip 26.06).
+ * If the archive opens, this function sets mDetectedFormat.
+ *
+ * @note If the main subfile is available, openCallback stays in sub-archive mode,
  *       also if this function returns nullptr.
+ * @note 7-Zip also opens an executable in the main subfile, but this function does not.
  *
  * @param exeArchive   the opened executable.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
+ * @param name         the archive path, for the exception message.
  *
- * @return the opened CAB archive, or nullptr if the main subfile does not open as a CAB archive.
+ * @return the opened archive, or nullptr if no archive opens at the start of the main subfile.
+ *
+ * @throws BitException if the format handler finds an encrypted archive but cannot open it.
  */
-auto BitInputArchive::tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* openCallback ) -> IInArchive* {
+auto BitInputArchive::tryOpenMainSubfile(
+    IInArchive* exeArchive,
+    OpenCallback* openCallback,
+    const fs::path& name
+) -> IInArchive* {
     std::uint32_t subfileIndex = 0;
     CMyComPtr< IInStream > subfileStream;
     try {
@@ -307,16 +362,8 @@ auto BitInputArchive::tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* o
         return nullptr;
     }
 
-    CMyComPtr< IInArchive > cabArchive;
-    try {
-        cabArchive = mArchiveHandler.library().initInArchive( BitFormat::Cab );
-    } catch ( const BitException& ) {
-        return nullptr; // The loaded 7-Zip library does not have the Cab handler.
-    }
-
     // Like 7-Zip, we give the subfile path to the open callback as the archive name.
-    // After this call, the open callback does not open the volumes of a multi-volume CAB archive
-    // next to the executable.
+    // After this call, the open callback does not open the volumes of a multi-volume archive next to the executable.
     BitPropVariant subfilePath;
     ( void )exeArchive->GetProperty( subfileIndex, static_cast< PROPID >( BitProperty::Path ), &subfilePath );
     // In COM, a null BSTR is an empty string. OpenCallback::SetSubArchiveName cannot accept a null pointer.
@@ -326,13 +373,7 @@ auto BitInputArchive::tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* o
     // NOLINTEND(*-pro-type-union-access)
     ( void )openCallback->SetSubArchiveName( subArchiveName );
 
-    // The CAB archive must start at the start of the subfile.
-    // We do not let the Cab handlers before 7-Zip 26.06 find a CAB archive at a different position in the subfile.
-    if ( openInputArchive( cabArchive, subfileStream, ArchiveStartOffset::FileStart, openCallback ) != S_OK ) {
-        return nullptr;
-    }
-    mDetectedFormat = &BitFormat::Cab;
-    return cabArchive.Detach();
+    return tryOpenStreamStart( subfileStream, openCallback, name );
 }
 
 /**
@@ -400,7 +441,8 @@ auto BitInputArchive::elfExecutableSize( IInStream* inStream, OpenCallback* open
  *
  * @return the opened payload, or nullptr if no payload opens.
  *
- * @throws BitException if the format handler of the payload finds an encrypted archive but cannot open it.
+ * @throws BitException if the format handler of the payload finds an encrypted archive but cannot open it,
+ *         or if the size of the stream is not available.
  */
 auto BitInputArchive::tryOpenElfPayload(
     IInStream* inStream,
@@ -408,36 +450,12 @@ auto BitInputArchive::tryOpenElfPayload(
     const fs::path& name,
     std::uint64_t payloadOffset
 ) -> IInArchive* {
-    try {
-        const auto payloadStream = bit7z::make_com< CTailInStream, IInStream >( inStream, payloadOffset );
-        const BitInFormat& payloadFormat = detectFormatFromSignature( payloadStream );
-        // This function does not open an executable as a payload.
-        if ( !isExecutableFormat( payloadFormat ) ) {
-            CMyComPtr< IInArchive > payloadArchive = mArchiveHandler.library().initInArchive( payloadFormat );
-            const auto res = openInputArchive(
-                payloadArchive,
-                payloadStream,
-                ArchiveStartOffset::FileStart,
-                openCallback
-            );
-            if ( res == S_OK ) {
-                mDetectedFormat = &payloadFormat;
-                mArchiveStreamOffset = payloadOffset;
-                return payloadArchive.Detach();
-            }
-        }
-    } catch ( const BitException& ) {
-        // The payload has no known signature, or the loaded 7-Zip library does not have its format handler.
+    const auto payloadStream = bit7z::make_com< CTailInStream, IInStream >( inStream, payloadOffset );
+    IInArchive* payloadArchive = tryOpenStreamStart( payloadStream, openCallback, name );
+    if ( payloadArchive != nullptr ) {
+        mArchiveStreamOffset = payloadOffset;
     }
-    if ( openCallback->passwordWasAsked() ) {
-        // The payload is an encrypted archive, and the format handler cannot open it without a password.
-        throw BitException(
-            "Could not open the archive",
-            make_error_code( OperationResult::OpenErrorEncrypted ),
-            pathToTstring( name )
-        );
-    }
-    return nullptr;
+    return payloadArchive;
 }
 
 /**
@@ -514,11 +532,11 @@ auto BitInputArchive::openExecutableArchive(
 
     // Of the format handlers of the executables, only the PE format handler gives a main subfile.
     if ( *mDetectedFormat == BitFormat::Pe ) {
-        IInArchive* cabArchive = tryOpenCabSubfile( archive, openCallback );
-        if ( cabArchive != nullptr ) {
+        IInArchive* subfileArchive = tryOpenMainSubfile( archive, openCallback, name );
+        if ( subfileArchive != nullptr ) {
             // Attach() releases the format handler of the executable.
             // The subfile stream keeps a reference to the data that it reads (the format handler or the input stream).
-            archive.Attach( cabArchive );
+            archive.Attach( subfileArchive );
         }
     }
     return S_OK;

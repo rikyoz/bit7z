@@ -746,6 +746,8 @@ class BitInputArchive {
         // The position in the input where the stream of the format handler starts (e.g., the payload after an ELF
         // executable). The format handler does not know this position: archiveProperty adds it to the offset
         // of the archive, like 7-Zip does.
+        // For an archive in the main subfile of a PE executable, this value is 0: like in 7-Zip, the offset
+        // of the archive is its position in the main subfile, not in the input.
         std::uint64_t mArchiveStreamOffset{ 0 };
 
         explicit BitInputArchive( const BitAbstractArchiveHandler& handler, const BitArchiveItemOffset& nestedItem );
@@ -770,7 +772,18 @@ class BitInputArchive {
         ) -> IInArchive*;
 
         BIT7Z_NODISCARD
-        auto tryOpenCabSubfile( IInArchive* exeArchive, OpenCallback* openCallback ) -> IInArchive*;
+        auto tryOpenStreamStart(
+            IInStream* inStream,
+            OpenCallback* openCallback,
+            const bit7zfs::path& name
+        ) -> IInArchive*;
+
+        BIT7Z_NODISCARD
+        auto tryOpenMainSubfile(
+            IInArchive* exeArchive,
+            OpenCallback* openCallback,
+            const bit7zfs::path& name
+        ) -> IInArchive*;
 
         BIT7Z_NODISCARD
         auto tryOpenIsoImage( IInStream* inStream, OpenCallback* openCallback ) -> IInArchive*;
