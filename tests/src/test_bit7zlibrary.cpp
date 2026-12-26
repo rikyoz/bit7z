@@ -13,9 +13,12 @@
 #include <catch2/catch.hpp>
 
 #include "utils/exception.hpp"
+#include "utils/filesystem.hpp"
+#include "utils/format.hpp"
 #include "utils/shared_lib.hpp"
 
 #include <bit7z/bit7zlibrary.hpp>
+#include <bit7z/bitarchivereader.hpp>
 #include <bit7z/bitcompressionmethod.hpp>
 #include <bit7z/biterror.hpp>
 #include <bit7z/bitexception.hpp>
@@ -118,6 +121,49 @@ TEST_CASE( "Bit7zLibrary: Checking whether a format is readable or writable", "[
     REQUIRE_FALSE( lib.isFormatReadable( BitFormat::Auto ) );
 #endif
 }
+
+TEST_CASE( "Bit7zLibrary: Checking whether a format is extractable", "[bit7zlibrary]" ) {
+    const auto& lib = sevenzipLib();
+
+    REQUIRE( lib.isFormatExtractable( BitFormat::SevenZip ) );
+    REQUIRE( lib.isFormatExtractable( BitFormat::Zip ) );
+    REQUIRE( lib.isFormatExtractable( BitFormat::Iso ) );
+
+    // A format that is not readable is not extractable.
+    REQUIRE_FALSE( lib.isFormatExtractable( BitInFormat{ 0x7F } ) );
+#ifdef BIT7Z_AUTO_FORMAT
+    REQUIRE_FALSE( lib.isFormatExtractable( BitFormat::Auto ) );
+#endif
+}
+
+#ifdef BIT7Z_TESTS_FILESYSTEM
+TEST_CASE( "Bit7zLibrary: The RAR formats are extractable only if the library has the RAR decoders", "[bit7zlibrary]" ) {
+    const filesystem::TestDirectory testDir{ fs::path{ filesystem::test_archives_dir } / "extraction" / "single_file" };
+
+    const auto test = GENERATE(
+        as< TestInputFormat >(),
+        TestInputFormat{ "rar4.rar", BitFormat::Rar },
+        TestInputFormat{ "rar5.rar", BitFormat::Rar5 }
+    );
+
+    DYNAMIC_SECTION( test.extension ) {
+        const auto& lib = sevenzipLib();
+        REQUIRE( lib.isFormatReadable( test.format ) );
+
+        const auto fileBuffer = filesystem::loadFile( "clouds.jpg." + test.extension );
+        REQUIRE_FALSE( fileBuffer.empty() );
+        const BitArchiveReader reader{ lib, fileBuffer, test.format };
+        REQUIRE( reader.itemsCount() == 1 );
+
+        // The decoders depend on the loaded library, so we compare the result with an actual test of the archive.
+        if ( lib.isFormatExtractable( test.format ) ) {
+            REQUIRE_NOTHROW( reader.test() );
+        } else {
+            REQUIRE_THROWS_AS( reader.test(), BitException );
+        }
+    }
+}
+#endif
 
 #ifdef _WIN32
 namespace {

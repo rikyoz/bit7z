@@ -108,11 +108,11 @@ class Bit7zLibrary final {
         /**
          * @brief Checks whether the loaded library can read archives of the given format.
          *
-         * A supported format can be opened, listed, tested, and extracted.
-         * It may still be read-only: use isFormatWritable() to check whether archives
-         * of the format can also be created or updated.
+         * The archives of a readable format can be opened and listed.
+         * Use isFormatExtractable() to check whether they can also be tested and extracted,
+         * and isFormatWritable() to check whether they can also be created or updated.
          *
-         * @note BitFormat::Auto is not an actual format of the library, so it is never reported as supported.
+         * @note BitFormat::Auto is not an actual format of the library, so it is never reported as readable.
          *
          * @param format  the archive format to be checked.
          *
@@ -122,6 +122,31 @@ class Bit7zLibrary final {
          */
         BIT7Z_NODISCARD
         auto isFormatReadable( const BitInFormat& format ) const -> bool;
+
+        /**
+         * @brief Checks whether the loaded library can test and extract archives of the given format.
+         *
+         * An extractable format is always readable, but a readable format may not be extractable.
+         * For example, the 7-Zip packages of some Linux distributions do not have the RAR decoders:
+         * they can open and list RAR archives, but they cannot extract the compressed items.
+         *
+         * @note Only the RAR formats need an additional check: the library must also have the RAR decoder.
+         *       For all the other formats, the result is the same as isFormatReadable().
+         *       This is also the result for the RAR formats if the library does not expose its decoders.
+         *
+         * @note If a RAR format is not extractable, the items stored without compression might still be extractable.
+         *
+         * @note An archive of an extractable format can still have items that the library cannot extract,
+         *       for example, if they use a compression method that the library does not support.
+         *
+         * @param format  the archive format to be checked.
+         *
+         * @throws BitException if the check fails for a reason other than the format not being available.
+         *
+         * @return true if the library can test and extract archives of the given format, false otherwise.
+         */
+        BIT7Z_NODISCARD
+        auto isFormatExtractable( const BitInFormat& format ) const -> bool;
 
         /**
          * @brief Checks whether the loaded library can create and update archives of the given format.
