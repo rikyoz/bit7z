@@ -47,6 +47,9 @@ class OpenCallback final : public IArchiveOpenCallback,
         BIT7Z_NODISCARD
         auto passwordWasAsked() const noexcept -> bool;
 
+        BIT7Z_NODISCARD
+        auto archivePath() const noexcept -> const fs::path&;
+
         // IArchiveOpenCallback
         BIT7Z_STDMETHOD( SetTotal, const UInt64* files, const UInt64* bytes );
 

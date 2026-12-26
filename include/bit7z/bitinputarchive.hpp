@@ -767,22 +767,19 @@ class BitInputArchive {
         BIT7Z_NODISCARD
         auto tryOpenSfxArchive(
             IInStream* inStream,
-            OpenCallback* openCallback,
-            const bit7zfs::path& name
+            OpenCallback* openCallback
         ) -> CMyComPtr< IInArchive >;
 
         BIT7Z_NODISCARD
         auto tryOpenStreamStart(
             IInStream* inStream,
-            OpenCallback* openCallback,
-            const bit7zfs::path& name
+            OpenCallback* openCallback
         ) -> CMyComPtr< IInArchive >;
 
         BIT7Z_NODISCARD
         auto tryOpenMainSubfile(
             IInArchive* exeArchive,
-            OpenCallback* openCallback,
-            const bit7zfs::path& name
+            OpenCallback* openCallback
         ) -> CMyComPtr< IInArchive >;
 
         BIT7Z_NODISCARD
@@ -795,7 +792,6 @@ class BitInputArchive {
         auto tryOpenElfPayload(
             IInStream* inStream,
             OpenCallback* openCallback,
-            const bit7zfs::path& name,
             std::uint64_t payloadOffset
         ) -> CMyComPtr< IInArchive >;
 
@@ -803,7 +799,6 @@ class BitInputArchive {
         auto openExecutableArchive(
             IInStream* inStream,
             OpenCallback* openCallback,
-            const bit7zfs::path& name,
             CMyComPtr< IInArchive >& archive
         ) -> HRESULT;
 #endif

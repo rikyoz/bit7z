@@ -35,6 +35,10 @@ auto OpenCallback::passwordWasAsked() const noexcept -> bool {
     return mPasswordWasAsked;
 }
 
+auto OpenCallback::archivePath() const noexcept -> const fs::path& {
+    return mArchivePath;
+}
+
 COM_DECLSPEC_NOTHROW
 STDMETHODIMP OpenCallback::SetTotal( const UInt64* /* files */, const UInt64* /* bytes */ ) noexcept {
     return S_OK;

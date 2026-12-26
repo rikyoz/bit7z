@@ -490,6 +490,37 @@ TEST_CASE( "formatdetect: Format detection of encrypted SFX archives", "[formatd
     }
 }
 
+namespace {
+/**
+ * Opens an encrypted archive without a password.
+ * Returns the path in the exception, or an empty string if the archive opens.
+ */
+auto encryptedArchivePath( const tstring& file ) -> tstring {
+    try {
+        const BitArchiveReader reader{ test::sevenzipLib(), file };
+    } catch ( const BitException& exception ) {
+        REQUIRE( exception.code() == make_error_code( OperationResult::OpenErrorEncrypted ) );
+        REQUIRE( exception.failedFiles().size() == 1 );
+        return exception.failedFiles().front().first;
+    }
+    return {};
+}
+} // namespace
+
+TEST_CASE( "formatdetect: Path in the exception for an encrypted archive in an executable", "[formatdetect]" ) {
+    const auto filename = GENERATE(
+        as< std::string >(),
+        "encrypted_sfx.7z.exe",             // The search for SFX archives finds the archive.
+        "encrypted_sfx.7z_signed_large.exe" // The archive is in the main subfile.
+    );
+
+    DYNAMIC_SECTION( filename ) {
+        const fs::path path = fs::path{ test_archives_dir } / "detection" / "sfx" / "exe" / filename;
+        const tstring file = to_tstring( path.native() );
+        REQUIRE( encryptedArchivePath( file ) == file );
+    }
+}
+
 TEST_CASE( "formatdetect: SFX detection is suppressed with the FileStart offset", "[formatdetect]" ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "detection" / "sfx" / "exe" };
 

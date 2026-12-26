@@ -231,7 +231,6 @@ auto makeOpenError( const OpenCallback* openCallback, IInArchive* inArchive, HRE
  *
  * @param inStream     the stream of the executable.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
- * @param name         the archive path, for the exception message.
  *
  * @return the opened archive, or nullptr if no format opens the stream.
  *
@@ -239,8 +238,7 @@ auto makeOpenError( const OpenCallback* openCallback, IInArchive* inArchive, HRE
  */
 auto BitInputArchive::tryOpenSfxArchive(
     IInStream* inStream,
-    OpenCallback* openCallback,
-    const fs::path& name
+    OpenCallback* openCallback
 ) -> CMyComPtr< IInArchive > {
     // Note: Nsis must be the first candidate. An NSIS installer can store archives of the other formats
     // without compression, and the handlers of these formats can find these archives in the installer.
@@ -270,7 +268,7 @@ auto BitInputArchive::tryOpenSfxArchive(
             throw BitException(
                 "Could not open the archive",
                 make_error_code( OperationResult::OpenErrorEncrypted ),
-                pathToTstring( name )
+                pathToTstring( openCallback->archivePath() )
             );
         }
     }
@@ -285,7 +283,6 @@ auto BitInputArchive::tryOpenSfxArchive(
  *
  * @param inStream     the stream that possibly starts with an archive. Its position must be at the start.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
- * @param name         the archive path, for the exception message.
  *
  * @return the opened archive, or nullptr if no archive opens at the start of the stream.
  *
@@ -293,8 +290,7 @@ auto BitInputArchive::tryOpenSfxArchive(
  */
 auto BitInputArchive::tryOpenStreamStart(
     IInStream* inStream,
-    OpenCallback* openCallback,
-    const fs::path& name
+    OpenCallback* openCallback
 ) -> CMyComPtr< IInArchive > {
     try {
         const BitInFormat& format = detectFormatFromSignature( inStream );
@@ -315,7 +311,7 @@ auto BitInputArchive::tryOpenStreamStart(
         throw BitException(
             "Could not open the archive",
             make_error_code( OperationResult::OpenErrorEncrypted ),
-            pathToTstring( name )
+            pathToTstring( openCallback->archivePath() )
         );
     }
     return nullptr;
@@ -340,7 +336,6 @@ auto BitInputArchive::tryOpenStreamStart(
  *
  * @param exeArchive   the opened executable.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
- * @param name         the archive path, for the exception message.
  *
  * @return the opened archive, or nullptr if no archive opens at the start of the main subfile.
  *
@@ -348,8 +343,7 @@ auto BitInputArchive::tryOpenStreamStart(
  */
 auto BitInputArchive::tryOpenMainSubfile(
     IInArchive* exeArchive,
-    OpenCallback* openCallback,
-    const fs::path& name
+    OpenCallback* openCallback
 ) -> CMyComPtr< IInArchive > {
     std::uint32_t subfileIndex = 0;
     CMyComPtr< IInStream > subfileStream;
@@ -373,7 +367,7 @@ auto BitInputArchive::tryOpenMainSubfile(
     // NOLINTEND(*-pro-type-union-access)
     ( void )openCallback->SetSubArchiveName( subArchiveName );
 
-    return tryOpenStreamStart( subfileStream, openCallback, name );
+    return tryOpenStreamStart( subfileStream, openCallback );
 }
 
 /**
@@ -436,7 +430,6 @@ auto BitInputArchive::elfExecutableSize( IInStream* inStream, OpenCallback* open
  *
  * @param inStream      the stream of the executable.
  * @param openCallback  the callback that gives the volumes and the password to the format handlers.
- * @param name          the archive path, for the exception message.
  * @param payloadOffset the position of the payload in the stream (the size of the ELF executable).
  *
  * @return the opened payload, or nullptr if no payload opens.
@@ -447,11 +440,10 @@ auto BitInputArchive::elfExecutableSize( IInStream* inStream, OpenCallback* open
 auto BitInputArchive::tryOpenElfPayload(
     IInStream* inStream,
     OpenCallback* openCallback,
-    const fs::path& name,
     std::uint64_t payloadOffset
 ) -> CMyComPtr< IInArchive > {
     const auto payloadStream = bit7z::make_com< CTailInStream, IInStream >( inStream, payloadOffset );
-    const auto payloadArchive = tryOpenStreamStart( payloadStream, openCallback, name );
+    const auto payloadArchive = tryOpenStreamStart( payloadStream, openCallback );
     if ( payloadArchive != nullptr ) {
         mArchiveStreamOffset = payloadOffset;
     }
@@ -464,7 +456,6 @@ auto BitInputArchive::tryOpenElfPayload(
  *
  * @param inStream     the stream of the executable.
  * @param openCallback the callback that gives the volumes and the password to the format handlers.
- * @param name         the archive path, for the exception message.
  * @param archive      the opened archive. On failure, archive contains the format handler of the executable,
  *                     because the caller uses this handler to find the cause of the open failure.
  *
@@ -476,7 +467,6 @@ auto BitInputArchive::tryOpenElfPayload(
 auto BitInputArchive::openExecutableArchive(
     IInStream* inStream,
     OpenCallback* openCallback,
-    const fs::path& name,
     CMyComPtr< IInArchive >& archive
 ) -> HRESULT {
     // The data after the executable (the tail) can contain an SFX archive.
@@ -503,7 +493,7 @@ auto BitInputArchive::openExecutableArchive(
                 // The payload of an ELF executable (e.g., an AppImage) can contain archives without compression
                 // (e.g., ZIP files). The format handlers in tryOpenSfxArchive can find these archives before
                 // the payload. Thus, we open the payload first.
-                payloadArchive = tryOpenElfPayload( inStream, openCallback, name, executableSize );
+                payloadArchive = tryOpenElfPayload( inStream, openCallback, executableSize );
             }
         }
         if ( payloadArchive != nullptr ) {
@@ -515,7 +505,7 @@ auto BitInputArchive::openExecutableArchive(
     // Like 7-Zip, we do not examine an ELF executable without a tail for an SFX archive.
     // An archive in the data of such an executable (e.g., in an ELF section) is a part of the executable.
     if ( hasTail ) {
-        const auto sfxArchive = tryOpenSfxArchive( inStream, openCallback, name );
+        const auto sfxArchive = tryOpenSfxArchive( inStream, openCallback );
         if ( sfxArchive != nullptr ) {
             archive = sfxArchive;
             return S_OK;
@@ -532,7 +522,7 @@ auto BitInputArchive::openExecutableArchive(
 
     // Of the format handlers of the executables, only the PE format handler gives a main subfile.
     if ( *mDetectedFormat == BitFormat::Pe ) {
-        const auto subfileArchive = tryOpenMainSubfile( archive, openCallback, name );
+        const auto subfileArchive = tryOpenMainSubfile( archive, openCallback );
         if ( subfileArchive != nullptr ) {
             // The subfile stream keeps a reference to the data that it reads (the format handler or the input stream).
             archive = subfileArchive;
@@ -572,7 +562,7 @@ auto BitInputArchive::openArchiveStream(
     ) {
         // Executable formats are what 7-Zip calls "pre-arc" formats: an embedded archive, if present,
         // takes precedence over the executable containing it (e.g., SFX archives, installers).
-        res = openExecutableArchive( inStream, openCallback, name, inArchive );
+        res = openExecutableArchive( inStream, openCallback, inArchive );
     } else {
         inArchive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
         res = openInputArchive( inArchive, inStream, startOffset, openCallback );
@@ -598,7 +588,7 @@ auto BitInputArchive::openArchiveStream(
             // Now that the signature reveals an executable, we must scan here too: otherwise, an SFX archive
             // with a misleading extension would be opened as its executable wrapper (e.g., Pe), losing access
             // to the embedded archive.
-            res = openExecutableArchive( inStream, openCallback, name, inArchive );
+            res = openExecutableArchive( inStream, openCallback, inArchive );
         } else {
             inArchive = mArchiveHandler.library().initInArchive( *mDetectedFormat );
             res = openInputArchive( inArchive, inStream, ArchiveStartOffset::None, openCallback );
