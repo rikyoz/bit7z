@@ -430,7 +430,9 @@ TEST_CASE( "formatdetect: Format detection of PE SFX archives", "[formatdetect]"
         const BitArchiveReader reader{ test::sevenzipLib(), sfxBuffer };
         REQUIRE( reader.detectedFormat() == test.format );
         REQUIRE( reader.itemsCount() > 0 );
-        REQUIRE_NOTHROW( reader.test() );
+        if ( test::sevenzipLib().isFormatExtractable( test.format ) ) {
+            REQUIRE_NOTHROW( reader.test() );
+        }
     }
 }
 
@@ -485,7 +487,9 @@ TEST_CASE( "formatdetect: Format detection of encrypted SFX archives", "[formatd
             };
             REQUIRE( reader.detectedFormat() == test.format );
             REQUIRE( reader.itemsCount() > 0 );
-            REQUIRE_NOTHROW( reader.test() );
+            if ( test::sevenzipLib().isFormatExtractable( test.format ) ) {
+                REQUIRE_NOTHROW( reader.test() );
+            }
         }
     }
 }

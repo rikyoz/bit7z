@@ -409,12 +409,9 @@ void require_archive_extracts(
     const ExpectedItems& expectedItems,
     const SourceLocation& location
 ) {
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto& detectedFormat = ( info ).detectedFormat();
-    if ( detectedFormat == BitFormat::Rar || detectedFormat == BitFormat::Rar5 ) {
+    if ( !test::sevenzipLib().isFormatExtractable( info.detectedFormat() ) ) {
         return;
     }
-#endif
 
     INFO( "From " << location.file_name() << ":" << location.line() )
     INFO( "Failed while extracting the archive" )
@@ -449,12 +446,9 @@ void require_archive_extracts(
 }
 
 void require_archive_extract_fails( const BitArchiveReader& info, const SourceLocation& location ) {
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto& detectedFormat = ( info ).detectedFormat();
-    if ( detectedFormat == BitFormat::Rar || detectedFormat == BitFormat::Rar5 ) {
+    if ( !test::sevenzipLib().isFormatExtractable( info.detectedFormat() ) ) {
         return;
     }
-#endif
 
     INFO( "From " << location.file_name() << ":" << location.line() )
     INFO( "Failed while extracting the archive" )
@@ -485,12 +479,9 @@ void require_archive_extract_fails( const BitArchiveReader& info, const SourceLo
 void require_archive_tests( const BitArchiveReader& info, const SourceLocation& location ) {
     INFO( "From " << location.file_name() << ":" << location.line() )
     INFO( "Failed while testing the archive" )
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto& detectedFormat = ( info ).detectedFormat();
-    if ( detectedFormat == BitFormat::Rar || detectedFormat == BitFormat::Rar5 ) {
+    if ( !test::sevenzipLib().isFormatExtractable( info.detectedFormat() ) ) {
         return;
     }
-#endif
     REQUIRE_NOTHROW( info.test() );
     for ( uint32_t index = 0; index < info.itemsCount(); ++index ) {
         REQUIRE_NOTHROW( info.testItem( index ) );
@@ -1206,13 +1197,13 @@ TEMPLATE_TEST_CASE(
             REQUIRE_THROWS( info.extractTo( outputStream, 0 ) );
             // Note: we might have written some data to the stream before 7-zip failed!
         } else if ( info.itemsCount() == 2 ) {
-#ifndef BIT7Z_BUILD_FOR_P7ZIP
-            REQUIRE_NOTHROW( info.extractTo( outputBuffer, 0 ) );
-            REQUIRE( crc32( outputBuffer ) == italy_ko_crc32 );
+            if ( test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+                REQUIRE_NOTHROW( info.extractTo( outputBuffer, 0 ) );
+                REQUIRE( crc32( outputBuffer ) == italy_ko_crc32 );
 
-            REQUIRE_NOTHROW( info.extractTo( outputStream, 0 ) );
-            REQUIRE( crc32( outputStream.str() ) == italy_ko_crc32 );
-#endif
+                REQUIRE_NOTHROW( info.extractTo( outputStream, 0 ) );
+                REQUIRE( crc32( outputStream.str() ) == italy_ko_crc32 );
+            }
 
             outputBuffer.clear();
             REQUIRE_THROWS( info.extractTo( outputBuffer, 1 ) );
@@ -1623,21 +1614,6 @@ TEMPLATE_TEST_CASE(
 ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "single_file" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testFormat = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "bz2", BitFormat::BZip2 },
-        TestInputFormat{ "gz", BitFormat::GZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "lzh", BitFormat::Lzh },
-        TestInputFormat{ "lzma", BitFormat::Lzma },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "xz", BitFormat::Xz },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testFormat = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -1653,7 +1629,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "xz", BitFormat::Xz },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testFormat.format ) ) {
+        return;
+    }
 
     DYNAMIC_SECTION( "Archive format: " << testFormat.extension ) {
         const auto arcFileName = fs::path{ clouds.name }.concat( "." + testFormat.extension );
@@ -1989,16 +1969,6 @@ TEMPLATE_TEST_CASE(
 TEMPLATE_TEST_CASE( "BitInputArchive: Using extraction callbacks", "[bitinputarchive]", tstring, buffer_t, stream_t ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "multiple_items" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -2009,7 +1979,11 @@ TEMPLATE_TEST_CASE( "BitInputArchive: Using extraction callbacks", "[bitinputarc
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     DYNAMIC_SECTION( "Archive format: " << testArchive.extension ) {
         const fs::path arcFileName = "multiple_items." + testArchive.extension;
@@ -2405,16 +2379,6 @@ TEMPLATE_TEST_CASE(
 ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "multiple_items" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -2425,7 +2389,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     DYNAMIC_SECTION( "Archive format: " << testArchive.extension ) {
         const fs::path arcFileName = "multiple_items." + testArchive.extension;
@@ -2667,21 +2635,6 @@ TEMPLATE_TEST_CASE(
 ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "single_file" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "bz2", BitFormat::BZip2 },
-        TestInputFormat{ "gz", BitFormat::GZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "lzh", BitFormat::Lzh },
-        TestInputFormat{ "lzma", BitFormat::Lzma },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "xz", BitFormat::Xz },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -2697,7 +2650,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "xz", BitFormat::Xz },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     DYNAMIC_SECTION( "Archive format: " << testArchive.extension ) {
         const fs::path arcFileName = fs::path{ clouds.name }.concat( "." + testArchive.extension );
@@ -2732,21 +2689,6 @@ TEMPLATE_TEST_CASE(
 ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "single_file" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "bz2", BitFormat::BZip2 },
-        TestInputFormat{ "gz", BitFormat::GZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "lzh", BitFormat::Lzh },
-        TestInputFormat{ "lzma", BitFormat::Lzma },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "xz", BitFormat::Xz },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -2762,7 +2704,6 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "xz", BitFormat::Xz },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
 
     DYNAMIC_SECTION( "Archive format: " << testArchive.extension ) {
         const fs::path arcFileName = fs::path{ clouds.name }.concat( "." + testArchive.extension );
@@ -3132,16 +3073,6 @@ TEMPLATE_TEST_CASE(
     const auto folderPath = GENERATE( as< tstring >(), "folder/subfolder2", "folder/subfolder2/" );
 #endif
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -3152,7 +3083,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     const auto policy = GENERATE( FolderPathPolicy::Strip, FolderPathPolicy::KeepName, FolderPathPolicy::KeepPath );
 
@@ -3302,16 +3237,6 @@ TEMPLATE_TEST_CASE(
     const auto folderPath = GENERATE( as< tstring >(), "empty", "empty/", "folder/subfolder", "folder/subfolder/" );
 #endif
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -3322,7 +3247,6 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
 
     const auto policy = GENERATE( FolderPathPolicy::Strip, FolderPathPolicy::KeepName, FolderPathPolicy::KeepPath );
 
@@ -3394,15 +3318,6 @@ TEMPLATE_TEST_CASE(
     const auto folderPath = GENERATE( as< tstring >(), "duplicate", "duplicate/" );
 #endif
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -3411,7 +3326,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     const auto policy = GENERATE( FolderPathPolicy::Strip, FolderPathPolicy::KeepName, FolderPathPolicy::KeepPath );
 
@@ -3473,15 +3392,6 @@ TEMPLATE_TEST_CASE(
     const auto folderPath = GENERATE( as< tstring >(), "clouds.jpg", "clouds.jpg/" );
 #endif
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -3490,7 +3400,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     const auto policy = GENERATE( FolderPathPolicy::Strip, FolderPathPolicy::KeepName, FolderPathPolicy::KeepPath );
 
@@ -3600,16 +3514,6 @@ TEMPLATE_TEST_CASE(
     );
 #endif
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -3620,7 +3524,6 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
 
     const auto policy = GENERATE( FolderPathPolicy::Strip, FolderPathPolicy::KeepName, FolderPathPolicy::KeepPath );
 

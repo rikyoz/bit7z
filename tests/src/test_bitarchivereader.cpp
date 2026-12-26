@@ -806,12 +806,8 @@ TEST_CASE( "BitArchiveReader: Format detection of archives", "[bitarchivereader]
             const BitArchiveReader reader{ test::sevenzipLib(), file.string< bit7z::tchar >() };
             REQUIRE( reader.detectedFormat() == test.format );
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-            if ( test.format != BitFormat::Rar && test.format != BitFormat::Rar5 &&
+            if ( test::sevenzipLib().isFormatExtractable( test.format ) &&
                  test.format != BitFormat::Mslz && test.extension != "part2.rar" && test.extension != "part3.rar" ) {
-#else
-            if ( test.format != BitFormat::Mslz && test.extension != "part2.rar" && test.extension != "part3.rar" ) {
-#endif
                 REQUIRE_NOTHROW( reader.test() );
                 // NOTE: Testing extraction of all these formats takes too much time and CTest timeouts
             }
@@ -824,13 +820,8 @@ TEST_CASE( "BitArchiveReader: Format detection of archives", "[bitarchivereader]
             REQUIRE( reader.detectedFormat() == test.format );
 
             // TODO: Verify why testing of Mslz and multi-volume RAR archives fails
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-            if ( test.format != BitFormat::Rar && test.format != BitFormat::Rar5 &&
+            if ( test::sevenzipLib().isFormatExtractable( test.format ) &&
                  test.format != BitFormat::Mslz && test.extension.find( "part" ) != 0 ) {
-
-#else
-            if ( test.format != BitFormat::Mslz && test.extension.find( "part" ) != 0 ) {
-#endif
                 REQUIRE_NOTHROW( reader.test() );
                 // NOTE: Testing extraction of all these formats takes too much time and CTest timeouts
             }
@@ -849,16 +840,6 @@ TEMPLATE_TEST_CASE(
 ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "multiple_items" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -869,7 +850,11 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
+
+    // Some 7-Zip libraries can open the RAR archives, but they cannot extract them.
+    if ( !test::sevenzipLib().isFormatExtractable( testArchive.format ) ) {
+        return;
+    }
 
     DYNAMIC_SECTION( "Archive format: " << testArchive.extension ) {
         const fs::path arcFileName = "multiple_items." + testArchive.extension;
@@ -938,16 +923,6 @@ TEMPLATE_TEST_CASE(
 ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "multiple_items" };
 
-#ifdef BIT7Z_BUILD_FOR_P7ZIP
-    const auto testArchive = GENERATE(
-        as< TestInputFormat >(),
-        TestInputFormat{ "7z", BitFormat::SevenZip },
-        TestInputFormat{ "iso", BitFormat::Iso },
-        TestInputFormat{ "tar", BitFormat::Tar },
-        TestInputFormat{ "wim", BitFormat::Wim },
-        TestInputFormat{ "zip", BitFormat::Zip }
-    );
-#else
     const auto testArchive = GENERATE(
         as< TestInputFormat >(),
         TestInputFormat{ "7z", BitFormat::SevenZip },
@@ -958,7 +933,6 @@ TEMPLATE_TEST_CASE(
         TestInputFormat{ "wim", BitFormat::Wim },
         TestInputFormat{ "zip", BitFormat::Zip }
     );
-#endif
 
     DYNAMIC_SECTION( "Archive format: " << testArchive.extension ) {
         const fs::path arcFileName = "multiple_items." + testArchive.extension;
