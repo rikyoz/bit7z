@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
 
       matrix:
-        bit7z_7zip_version: ['26.01']
+        bit7z_7zip_version: ['26.06']
         bit7z_auto_format: [OFF, ON]
         bit7z_auto_prefix_long_paths: [OFF, ON]
         bit7z_detect_from_extension: [OFF, ON]
@@ -70,7 +70,7 @@ jobs:
       fail-fast: false
 
       matrix:
-        bit7z_7zip_version: [24.09, '26.01']
+        bit7z_7zip_version: [24.09, '26.06']
         bit7z_auto_format: [OFF, ON]
         bit7z_auto_prefix_long_paths: [OFF, ON]
         bit7z_detect_from_extension: [OFF, ON]
