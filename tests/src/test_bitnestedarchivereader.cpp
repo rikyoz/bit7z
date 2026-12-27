@@ -1060,6 +1060,155 @@ TEST_CASE(
 
 // NOLINTNEXTLINE(*-err58-cpp)
 TEST_CASE(
+    "BitNestedArchiveReader: Reading the whole nested archive reports the parent archive's corrupted item",
+    "[bitnestedarchivereader]"
+) {
+    const Bit7zLibrary& lib = test::sevenzipLib();
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "corrupted" };
+
+    // Note: the TAR archive is valid, but one byte in the content of its item is wrong. Thus, the ZIP archive fails
+    // only at the end of its own item, on its CRC. The item is large, and reading its header does not read all of it.
+    const BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "corrupted_nested.tar.zip" ), BitFormat::Zip };
+    REQUIRE_THROWS_CODE( parentArchive.test(), BitFailureSource::CRCError );
+
+    const BitNestedArchiveReader nestedArchive{ lib, parentArchive, BitFormat::Tar };
+
+    buffer_t itemBuffer;
+    const auto toItemBuffer = [ &itemBuffer ]( const BitArchiveItem&, const tstring& ) -> buffer_t& {
+        return itemBuffer;
+    };
+
+    SECTION( "Testing it" ) {
+        REQUIRE_THROWS_CODE( nestedArchive.test(), BitFailureSource::CRCError );
+    }
+
+    SECTION( "Extracting it" ) {
+        std::map< tstring, buffer_t > nestedItems;
+        REQUIRE_THROWS_CODE( nestedArchive.extractTo( nestedItems ), BitFailureSource::CRCError );
+    }
+
+    SECTION( "Extracting it to buffers" ) {
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo(
+                toItemBuffer,
+                FilterCallback{}
+            ),
+            BitFailureSource::CRCError
+        );
+    }
+
+    SECTION( "Extracting it to the filesystem" ) {
+        const TempTestDirectory outputDir{ "test_bitnestedarchivereader" };
+        REQUIRE_THROWS_CODE( nestedArchive.extractTo( outputDir ), BitFailureSource::CRCError );
+    }
+
+    SECTION( "Extracting it to the filesystem with a filter" ) {
+        const TempTestDirectory outputDir{ "test_bitnestedarchivereader" };
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo( outputDir, []( const BitArchiveItem& ) -> FilterResult {
+                return FilterResult::ProcessItem;
+            } ),
+            BitFailureSource::CRCError
+        );
+    }
+
+    SECTION( "Extracting it to the filesystem with a rename callback" ) {
+        const TempTestDirectory outputDir{ "test_bitnestedarchivereader" };
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo( outputDir, []( const BitArchiveItem& item ) -> tstring {
+                return item.path();
+            } ),
+            BitFailureSource::CRCError
+        );
+    }
+
+    SECTION( "Extracting none of its items" ) {
+        // No item matching the filter is the nested archive's own failure: the parent archive's is reported instead, as
+        // the TAR handler read up to the end of the item.
+        const TempTestDirectory outputDir{ "test_bitnestedarchivereader" };
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo( outputDir, []( const BitArchiveItem& ) -> FilterResult {
+                return FilterResult::SkipItem;
+            } ),
+            BitFailureSource::CRCError
+        );
+    }
+
+    SECTION( "Extracting none of its items to buffers" ) {
+        // As when extracting none of its items to the filesystem.
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo(
+                toItemBuffer,
+                []( const BitArchiveItem& ) -> FilterResult {
+                    return FilterResult::SkipItem;
+                }
+            ),
+            BitFailureSource::CRCError
+        );
+        REQUIRE( itemBuffer.empty() );
+    }
+
+    SECTION( "Reading its first item's header only" ) {
+        // Note: the parent archive finds the CRC error only at the end of the item. This operation stops before it.
+        REQUIRE( nestedArchive.itemProperty( 0, BitProperty::Path ).getString() == BIT7Z_STRING( "clouds.jpg" ) );
+    }
+
+    SECTION( "Canceling its extraction" ) {
+        // Note: the extraction stops after the first item's header, and does not wait for the parent archive.
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo(
+                toItemBuffer,
+                []( const BitArchiveItem& ) -> FilterResult {
+                    return FilterResult::AbortOperation;
+                }
+            ),
+            std::errc::operation_canceled
+        );
+    }
+
+    // Note: the corrupted item is not the cause of a callback's failure. Thus, the reader reports this failure.
+    SECTION( "Throwing a system error from the buffer callback" ) {
+        // Note: compared as an error code, not as a condition, which the parent archive's CRC error is equivalent to.
+        const auto callbackError = std::make_error_code( std::errc::no_space_on_device );
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo(
+                [ &callbackError ]( const BitArchiveItem&, const tstring& ) -> buffer_t& {
+                    throw std::system_error( callbackError );
+                },
+                FilterCallback{}
+            ),
+            callbackError
+        );
+    }
+
+    SECTION( "Throwing a BitException from the buffer callback" ) {
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo(
+                []( const BitArchiveItem&, const tstring& ) -> buffer_t& {
+                    throw BitException( "No buffer for the item", BitError::Fail );
+                },
+                FilterCallback{}
+            ),
+            BitError::Fail
+        );
+    }
+
+    SECTION( "Reading it again from a callback" ) {
+        REQUIRE_THROWS_CODE(
+            nestedArchive.extractTo(
+                toItemBuffer,
+                [ &nestedArchive ]( const BitArchiveItem& ) -> FilterResult {
+                    nestedArchive.test(); // Rejected, as a reentrant call.
+                    return FilterResult::ProcessItem;
+                }
+            ),
+            BitError::Fail
+        );
+    }
+}
+
+// NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE(
     "BitNestedArchiveReader: Reading the nested archive reports its own failure "
     "if it fails before reaching the end of the parent archive's corrupted item",
     "[bitnestedarchivereader]"
@@ -1080,6 +1229,57 @@ TEST_CASE(
         std::map< tstring, buffer_t > nestedItems;
         REQUIRE_THROWS_CODE( nestedArchive.extractTo( nestedItems ), BitFailureSource::DataError );
     }
+}
+
+// NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE(
+    "BitNestedArchiveReader: Reading the nested archive reports the parent archive failing to extract it",
+    "[bitnestedarchivereader]"
+) {
+    const Bit7zLibrary& lib = test::sevenzipLib();
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "encrypted" };
+
+    // Note: without the password, the parent archive cannot extract the item. Thus, its format is not important.
+    constexpr std::uint32_t kEncryptedItemIndex = 1;
+    const BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "encrypted.aes256.zip" ), BitFormat::Zip };
+    constexpr auto parentError = BitFailureSource::WrongPassword;
+    REQUIRE_THROWS_CODE( parentArchive.testItem( kEncryptedItemIndex ), parentError );
+
+    const BitNestedArchiveReader nestedArchive{ lib, parentArchive, kEncryptedItemIndex, BitFormat::Tar };
+
+    SECTION( "Reading an item's property" ) {
+        REQUIRE_THROWS_CODE( static_cast< void >( nestedArchive.itemProperty( 0, BitProperty::Path ) ), parentError );
+    }
+
+    SECTION( "Counting its items" ) {
+        REQUIRE_THROWS_CODE( static_cast< void >( nestedArchive.itemsCount() ), parentError );
+    }
+
+    SECTION( "Listing its items" ) {
+        REQUIRE_THROWS_CODE( static_cast< void >( nestedArchive.items() ), parentError );
+    }
+
+    SECTION( "Testing it" ) {
+        REQUIRE_THROWS_CODE( nestedArchive.test(), parentError );
+    }
+}
+
+// NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE(
+    "BitNestedArchiveReader: An exception a callback of the parent archive throws is rethrown as it is",
+    "[bitnestedarchivereader]"
+) {
+    const Bit7zLibrary& lib = test::sevenzipLib();
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "nested" };
+
+    BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "nested.tar.zip" ), BitFormat::Zip };
+    // Note: this is not an std::exception, but the thread that extracts the parent archive must also catch it.
+    parentArchive.setFileCallback( []( const tstring& ) -> void {
+        throw 42; // NOLINT(*-exception-baseclass, *-magic-numbers)
+    } );
+
+    const BitNestedArchiveReader nestedArchive{ lib, parentArchive, BitFormat::Tar };
+    REQUIRE_THROWS_AS( nestedArchive.test(), int );
 }
 
 /* Regression test: when a nested archive was only partially read (e.g., just an item's header), releasing it waited

@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <mutex>
 
 namespace bit7z {
@@ -26,7 +27,8 @@ namespace bit7z {
  *
  * The producer extracts an item from an archive, on a different thread. An archive reader reads this item through
  * the consumer, which is a stream (see CSynchronizedInStream). If necessary, pop() and push() wait for the other
- * thread. The consumer can also cancel the queue to stop the producer (see cancel).
+ * thread. The queue also sends the exception from the producer to the consumer (see reachedError). The consumer can
+ * cancel the queue to stop the producer (see cancel).
  */
 class BufferQueue final {
     public:
@@ -60,6 +62,12 @@ class BufferQueue final {
         void cancel() noexcept;
 
         /**
+         * @return null until pop() reaches the end of the data. After this, the exception from the producer
+         *         (see notifyFinished), or null if there is no exception. This value does not change.
+         */
+        BIT7Z_NODISCARD auto reachedError() const -> std::exception_ptr;
+
+        /**
          * @brief Adds a buffer to the queue. If the queue is full, push() waits for space.
          *
          * @param item the buffer to add.
@@ -71,8 +79,10 @@ class BufferQueue final {
 
         /**
          * @brief Marks the end of the data.
+         *
+         * @param error the exception from the producer, or null if there is no exception (see reachedError).
          */
-        void notifyFinished();
+        void notifyFinished( std::exception_ptr error = nullptr );
 
         /**
          * @return true if the consumer canceled the queue (see cancel).
@@ -97,7 +107,9 @@ class BufferQueue final {
         // and wait forever. The value is atomic, so that isCanceled() does not lock mMutex.
         std::atomic_bool mCanceled{ false };
         // Note: mMutex protects the members below.
+        std::exception_ptr mError;
         bool mFinished{ false };
+        bool mEndReached{ false };
 };
 
 } // namespace bit7z

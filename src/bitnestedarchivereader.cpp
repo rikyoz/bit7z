@@ -51,6 +51,8 @@
 #   endif
 #endif
 
+#include <exception>
+#include <memory>
 #include <utility>
 
 namespace bit7z {
@@ -318,15 +320,22 @@ auto BitNestedArchiveReader::itemsCount() const -> std::uint32_t {
         // Ambiguous: some handlers (e.g. SWF) report 0 before Open() populates their real
         // state, indistinguishable from a genuinely empty archive. Formats that report a
         // reliable count unopened (e.g. single-stream formats, always 1) skip this entirely.
-        reopenIfNeeded();
-        if ( count == 0 ) {
-            // Re-checking only helps formats like SWF, which report the real count once
-            // opened; TAR stays kItemsCountUnset either way, so skip to the manual walk.
-            count = mNestedArchive.itemsCount();
+        // Note: only this branch reads the nested archive.
+        try {
+            reopenIfNeeded();
+            if ( count == 0 ) {
+                // Re-checking only helps formats like SWF, which report the real count once
+                // opened; TAR stays kItemsCountUnset either way, so skip to the manual walk.
+                count = mNestedArchive.itemsCount();
+            }
+            if ( count == kItemsCountUnset ) {
+                count = calculateItemsCount();
+            }
+        } catch ( ... ) {
+            handleReadFailure();
+            throw;
         }
-        if ( count == kItemsCountUnset ) {
-            count = calculateItemsCount();
-        }
+        rethrowParentError();
     }
     mCachedItemsCount = count;
     return mCachedItemsCount;
@@ -411,30 +420,73 @@ void BitNestedArchiveReader::setMaxMemoryUsage( std::uint64_t value ) noexcept {
 }
 
 void BitNestedArchiveReader::openSequentially() const {
-    const auto stream = bit7z::make_com< CSynchronizedInStream, ISequentialInStream >(
+    stopParentExtraction();
+    // Note: if the creation of the new stream fails, rethrowParentError() must not find the error of the old stream.
+    mParentStream.reset();
+    auto stream = bit7z::make_com< CSynchronizedInStream >(
         mMaxMemoryUsage,
         mParentArchive,
         mIndexInParent
     );
-    mNestedArchive.openArchiveSeqStream( stream );
+    mParentStream = std::shared_ptr< CSynchronizedInStream >{
+        stream.Detach(),
+        []( CSynchronizedInStream* inStream ) -> void { inStream->Release(); }
+    };
+    mNestedArchive.openArchiveSeqStream( mParentStream.get() );
     ++mOpenCount;
 }
 
+void BitNestedArchiveReader::rethrowParentError() const {
+    if ( mParentStream == nullptr ) {
+        return;
+    }
+    const std::exception_ptr parentError = mParentStream->parentError();
+    if ( parentError != nullptr ) {
+        // Note: the stream has no more data, thus the next operation must open the nested archive again.
+        mLastReadItem = kNoItemRead;
+        std::rethrow_exception( parentError );
+    }
+}
+
+void BitNestedArchiveReader::stopParentExtraction() const noexcept {
+    if ( mParentStream != nullptr ) {
+        mParentStream->stopExtraction();
+    }
+}
+
+void BitNestedArchiveReader::handleReadFailure() const {
+    /* Note: the stream gives the failure of the parent archive to the format handler only as an HRESULT. Thus, if the
+     * nested archive was read up to that failure, the failure of the parent archive is the one to report. */
+    rethrowParentError();
+    // Note: the next operation opens the nested archive again, thus nothing reads the rest of the item.
+    stopParentExtraction();
+}
+
 void BitNestedArchiveReader::reopenIfNeeded( std::uint32_t index ) const {
-    if ( index < mLastReadItem ) {
+    const bool reopenNeeded = index < mLastReadItem;
+
+    // Note: this comes before openSequentially(), because openSequentially() can also throw. After a failure, the
+    // position in the stream is unknown. Thus, the next operation must open the nested archive again.
+    mLastReadItem = kNoItemRead;
+
+    if ( reopenNeeded ) {
         openSequentially();
     }
-
-    // Poisoning mLastReadItem before anything after this function call can throw, so a failure forces
-    // the next operation to reopen instead of reusing a possibly-advanced stream.
-    mLastReadItem = kNoItemRead;
 }
 
 template< typename Operation >
 void BitNestedArchiveReader::runOperation( Operation&& operation, std::uint32_t index ) const {
     const ReentrancyGuard reentrancyGuard{ mOperationInProgress };
-    reopenIfNeeded( index );
-    std::forward< Operation >( operation )();
+    try {
+        // Note: this is in the try block because some format handlers (e.g., GZip) read the archive when they open it.
+        reopenIfNeeded( index );
+        std::forward< Operation >( operation )();
+    } catch ( ... ) {
+        handleReadFailure();
+        throw;
+    }
+    // Note: after a failed read, a format handler can report success, as if the archive ended there.
+    rethrowParentError();
 }
 
 auto BitNestedArchiveReader::calculateItemsCount() const -> std::uint32_t {

@@ -16,8 +16,10 @@
 #include <internal/bufferqueue.hpp>
 
 #include <chrono>
+#include <exception>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 
 using bit7z::buffer_t;
@@ -253,4 +255,33 @@ TEST_CASE( "BufferQueue: cancel wakes a push waiting for space", "[bufferqueue][
     REQUIRE( status == std::future_status::ready );
     REQUIRE_FALSE( pushedFuture.get() ); // The push gave up, queuing nothing.
     REQUIRE( queue->empty() ); // And the data queued before was discarded.
+}
+
+TEST_CASE( "BufferQueue: the producer's error is reached only at the end of the data", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+
+    const buffer_t data{ static_cast< byte_t >( 1 ), static_cast< byte_t >( 2 ) };
+    REQUIRE( queue.push( buffer_t{ data } ) );
+    queue.notifyFinished( std::make_exception_ptr( std::runtime_error{ "extraction failed" } ) );
+
+    // The data pushed before the failure is read first.
+    REQUIRE( queue.reachedError() == nullptr );
+    REQUIRE( queue.pop() == data );
+    REQUIRE( queue.reachedError() == nullptr );
+
+    REQUIRE( queue.pop().empty() );
+    REQUIRE( queue.reachedError() != nullptr );
+    REQUIRE_THROWS_AS( std::rethrow_exception( queue.reachedError() ), std::runtime_error );
+
+    // It stays reported at every further attempt to read.
+    REQUIRE( queue.pop().empty() );
+    REQUIRE( queue.reachedError() != nullptr );
+}
+
+TEST_CASE( "BufferQueue: a clean end of the data reports no error", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+    queue.notifyFinished();
+
+    REQUIRE( queue.pop().empty() );
+    REQUIRE( queue.reachedError() == nullptr );
 }

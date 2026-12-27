@@ -28,6 +28,7 @@ auto BufferQueue::pop() -> buffer_t {
         }
     );
     if ( mQueue.empty() && mFinished ) {
+        mEndReached = true;
         return {};
     }
     buffer_t value{ std::move( mQueue.front() ) };
@@ -43,6 +44,14 @@ void BufferQueue::cancel() noexcept {
     mQueue.clear();
     mMemoryUsage = 0;
     mFullCondition.notify_all();
+}
+
+auto BufferQueue::reachedError() const -> std::exception_ptr {
+    const std::lock_guard< std::mutex > lock( mMutex );
+    if ( !mEndReached ) {
+        return {};
+    }
+    return mError;
 }
 
 auto BufferQueue::push( buffer_t&& item ) -> bool {
@@ -67,8 +76,9 @@ auto BufferQueue::push( buffer_t&& item ) -> bool {
     return true;
 }
 
-void BufferQueue::notifyFinished() {
+void BufferQueue::notifyFinished( std::exception_ptr error ) {
     const std::lock_guard< std::mutex > lock( mMutex );
+    mError = std::move( error ); // NOSONAR
     mFinished = true;
     mEmptyCondition.notify_one();
 }

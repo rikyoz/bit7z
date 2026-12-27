@@ -14,7 +14,11 @@
 #include "bitarchiveiteminfo.hpp"
 #include "bitinputarchive.hpp"
 
+#include <memory>
+
 namespace bit7z {
+
+class CSynchronizedInStream;
 
 /**
  * @brief The BitNestedArchiveReader class allows reading and extracting nested archives
@@ -36,6 +40,12 @@ namespace bit7z {
  * answered entirely from a result already cached by a prior successful call (e.g., itemsCount()
  * once it has been computed once): since that touches no shared state, it is always safe to call,
  * including reentrantly.
+ *
+ * @note The parent archive can fail to extract the nested archive's item (e.g., if the item is corrupted). An
+ * operation that reads the item up to this failure throws the exception of the parent archive, unchanged. An
+ * operation that stops before this failure does not report it (e.g., reading the metadata of the first item needs
+ * only the start of the nested archive).
+ * This includes extractTo() and test(), if the format handler stops before the end of the item (e.g., SWF files).
  *
  * @note The parent archive must not be used while a BitNestedArchiveReader of it exists: it may still be
  * extracting the nested archive's item in the background. Destroying the reader stops that extraction and waits
@@ -117,7 +127,8 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          * the property.
          *
          * @throws BitException if index equals std::numeric_limits<std::uint32_t>::max(), a value
-         *                      reserved to mean "no item" and that no real item can ever have.
+         *                      reserved to mean "no item" and that no real item can ever have, or if the parent
+         *                      archive failed to extract the nested archive (see the class description).
          */
         BIT7Z_NODISCARD
         auto itemProperty( std::uint32_t index, BitProperty property ) const -> BitPropVariant;
@@ -130,13 +141,17 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          * operations, they remain safe to call even while another operation on this instance
          * is already in progress (see the class-level @note above).
          *
-         * @throws BitException if the number of items could not be determined.
+         * @throws BitException if the number of items could not be determined, or if the parent archive failed to
+         *                      extract the nested archive (see the class description).
          */
         BIT7Z_NODISCARD
         auto itemsCount() const -> std::uint32_t;
 
         /**
          * @return a vector of all the archive items as BitArchiveItem objects.
+         *
+         * @throws BitException if the items could not be read, or if the parent archive failed to extract the nested
+         *                      archive (see the class description).
          */
         BIT7Z_NODISCARD
         auto items() const -> std::vector< BitArchiveItemInfo >;
@@ -145,6 +160,9 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          * @brief Extracts the archive to the chosen directory.
          *
          * @param outDir   the output directory where the extracted files will be put.
+         *
+         * @throws BitException if the extraction fails, or if the parent archive failed to extract the nested archive
+         *                      (see the class description).
          */
         void extractTo( const tstring& outDir ) const;
 
@@ -153,6 +171,9 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          *
          * @param outDir            the output directory where extracted files will be put.
          * @param filterCallback    the filtering callback that specifies whether to extract an item or not.
+         *
+         * @throws BitException if the extraction fails, or if the parent archive failed to extract the nested archive
+         *                      (see the class description).
          */
         void extractTo( const tstring& outDir, FilterCallback filterCallback ) const;
 
@@ -167,6 +188,9 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          *
          * @param outDir            the output directory where the extracted files will be put.
          * @param renameCallback    the callback that returns the names for the extracted files.
+         *
+         * @throws BitException if the extraction fails, or if the parent archive failed to extract the nested archive
+         *                      (see the class description).
          */
         void extractTo( const tstring& outDir, RenameCallback renameCallback ) const;
 
@@ -175,6 +199,9 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          * of the files (inside the archive), and the values are their decompressed contents.
          *
          * @param outMap   the output map.
+         *
+         * @throws BitException if the extraction fails, or if the parent archive failed to extract the nested archive
+         *                      (see the class description).
          */
         void extractTo( std::map< tstring, buffer_t >& outMap ) const;
 
@@ -184,13 +211,17 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
          *
          * @param callback          the function providing the buffers.
          * @param filterCallback    the filtering callback that specifies whether to extract an item or not.
+         *
+         * @throws BitException if the extraction fails, or if the parent archive failed to extract the nested archive
+         *                      (see the class description).
          */
         void extractTo( ItemBufferCallback callback, FilterCallback filterCallback ) const;
 
         /**
          * @brief Tests the archive without extracting its content.
          *
-         * @throws BitException if the archive is not valid.
+         * @throws BitException if the archive is not valid, or if the parent archive failed to extract the nested
+         *                      archive (see the class description).
          */
         void test() const;
 
@@ -220,11 +251,26 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
         mutable std::size_t mOpenCount;
         mutable bool mOperationInProgress; // Reentrancy guard: see the class-level @note above.
 
+        // The stream of the nested archive, which extracts it from the parent archive. The extraction stops when
+        // nothing owns this stream, and some format handlers (e.g., SWF) release it before the end of the extraction.
+        // Note: this is not a CMyComPtr, because the public headers cannot include the headers of 7-Zip.
+        mutable std::shared_ptr< CSynchronizedInStream > mParentStream;
+
         void openSequentially() const;
+
+        // Rethrows the parent archive's failure, if the nested archive was read up to it.
+        void rethrowParentError() const;
+
+        void stopParentExtraction() const noexcept;
+
+        // Handles a failure of the nested archive. If the nested archive was read up to the parent archive's failure,
+        // rethrows the parent archive's failure. If not, stops the parent archive's extraction.
+        void handleReadFailure() const;
 
         void reopenIfNeeded( std::uint32_t index = 0 ) const;
 
-        // Runs operation with the reentrancy guard. Opens the nested archive again if necessary.
+        // Runs operation with the reentrancy guard. Opens the nested archive again if necessary, and handles the parent
+        // archive's failure.
         template< typename Operation >
         void runOperation( Operation&& operation, std::uint32_t index = 0 ) const;
 

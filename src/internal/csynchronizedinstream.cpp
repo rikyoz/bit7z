@@ -10,11 +10,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-#include "bitexception.hpp"
 #include "internal/csynchronizedinstream.hpp"
 #include "internal/extractcallback.hpp"
 
 #include <algorithm> // For std::copy_n
+#include <exception>
+#include <utility> // For std::move
 
 #if defined( _MSC_VER ) && _MSC_VER <= 1900 && !defined( _SCL_SECURE_NO_WARNINGS )
 #   define _SCL_SECURE_NO_WARNINGS
@@ -39,7 +40,7 @@ CSynchronizedInStream::~CSynchronizedInStream() {
      * reading the whole item (e.g., its first item's properties only). The extraction may then be waiting for room in
      * a full queue nobody pops anymore, so joining it would wait forever: canceling makes it stop at its next write or
      * progress report instead. */
-    mBufferQueue.cancel();
+    stopExtraction();
     if ( mExtractorThread.joinable() ) {
         mExtractorThread.join();
     }
@@ -65,7 +66,9 @@ STDMETHODIMP CSynchronizedInStream::Read( void* data, UInt32 size, UInt32* proce
         mCurrentReadPosition = mReadBuffer.begin();
 
         if ( mReadBuffer.empty() ) {
-            return S_OK;
+            // The end of the data, or the point where the parent archive's extraction failed. The error code does not
+            // show the cause, because BitNestedArchiveReader rethrows the parent archive's exception.
+            return parentError() == nullptr ? S_OK : E_FAIL;
         }
     }
 
@@ -81,12 +84,22 @@ STDMETHODIMP CSynchronizedInStream::Read( void* data, UInt32 size, UInt32* proce
     return S_OK;
 }
 
-void CSynchronizedInStream::extractParentArchive() try {
-    mParentArchive.extractSequentially( mBufferQueue, mIndex );
-    mBufferQueue.notifyFinished();
-} catch ( const BitException& /*ex*/ ) {
-    // TODO: Error handling
-    mBufferQueue.notifyFinished();
+auto CSynchronizedInStream::parentError() const -> std::exception_ptr {
+    return mBufferQueue.reachedError();
+}
+
+void CSynchronizedInStream::stopExtraction() noexcept {
+    mBufferQueue.cancel();
+}
+
+void CSynchronizedInStream::extractParentArchive() noexcept {
+    std::exception_ptr error;
+    try {
+        mParentArchive.extractSequentially( mBufferQueue, mIndex );
+    } catch ( ... ) {
+        error = std::current_exception();
+    }
+    mBufferQueue.notifyFinished( std::move( error ) ); // NOSONAR
 }
 
 } // namespace bit7z

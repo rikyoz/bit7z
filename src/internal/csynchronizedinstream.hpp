@@ -18,6 +18,7 @@
 
 #include <7zip/IStream.h>
 
+#include <exception>
 #include <thread>
 
 namespace bit7z {
@@ -43,11 +44,22 @@ class CSynchronizedInStream final : public ISequentialInStream, public CMyUnknow
         // ISequentialInStream
         BIT7Z_STDMETHOD( Read, void* data, UInt32 size, UInt32* processedSize );
 
+        /**
+         * @return null until the stream is read up to its end. After this, the exception that stopped the extraction of
+         *         the parent archive, or null if there is no exception.
+         */
+        BIT7Z_NODISCARD auto parentError() const -> std::exception_ptr;
+
+        /**
+         * @brief Stops the extraction at its next write or progress report, but does not wait for its end.
+         */
+        void stopExtraction() noexcept;
+
         // NOLINTNEXTLINE(modernize-use-noexcept, modernize-use-trailing-return-type, readability-identifier-length)
         MY_UNKNOWN_IMP1( ISequentialInStream ); //-V2507 //-V2511 //-V835 //-V3504
 
     private:
-        void extractParentArchive();
+        void extractParentArchive() noexcept;
 
         BufferQueue mBufferQueue;
         const BitInputArchive& mParentArchive;
