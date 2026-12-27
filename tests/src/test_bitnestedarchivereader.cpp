@@ -955,54 +955,9 @@ TEST_CASE(
     REQUIRE_THROWS_CODE( nestedArchive.test(), BitFailureSource::InvalidArchive );
 }
 
+#ifdef BIT7Z_TESTS_FILESYSTEM
+
 namespace {
-// A TAR archive holding the given items.
-auto tarOf( const Bit7zLibrary& lib, const std::map< tstring, buffer_t >& tarItems ) -> buffer_t {
-    BitArchiveWriter tarWriter{ lib, BitFormat::Tar };
-    for ( const auto& tarItem : tarItems ) {
-        tarWriter.addFile( tarItem.second, tarItem.first );
-    }
-    buffer_t tarBuffer;
-    tarWriter.compressTo( tarBuffer );
-    return tarBuffer;
-}
-
-// A ZIP archive storing, uncompressed, the bytes of a TAR archive holding the given items.
-auto zipOfTar(
-    const Bit7zLibrary& lib,
-    const std::map< tstring, buffer_t >& tarItems,
-    const tstring& zipPassword = {}
-) -> buffer_t {
-    const auto tarBuffer = tarOf( lib, tarItems );
-
-    BitArchiveWriter zipWriter{ lib, BitFormat::Zip };
-    zipWriter.setCompressionLevel( BitCompressionLevel::None );
-    if ( !zipPassword.empty() ) {
-        zipWriter.setPassword( zipPassword );
-    }
-    zipWriter.addFile( tarBuffer, BIT7Z_STRING( "nested.tar" ) );
-    buffer_t zipBuffer;
-    zipWriter.compressTo( zipBuffer );
-    return zipBuffer;
-}
-
-// Big enough for the smallest queue allowed (see BitNestedArchiveReader::setMaxMemoryUsage) to fill up.
-constexpr std::size_t kLargeItemSize = 8 * 1024 * 1024; // NOLINT(*-magic-numbers)
-
-// The items of a TAR archive, first.bin and second.bin, too big to fit in the smallest queue allowed.
-auto largeTarItems() -> std::map< tstring, buffer_t > {
-    return {
-        { BIT7Z_STRING( "first.bin" ), buffer_t( kLargeItemSize, static_cast< byte_t >( 1 ) ) },
-        { BIT7Z_STRING( "second.bin" ), buffer_t( kLargeItemSize, static_cast< byte_t >( 2 ) ) }
-    };
-}
-
-// A ZIP archive storing, uncompressed, the bytes of a TAR archive of the large items (see largeTarItems): having read
-// only the first item's header, most of the ZIP's item is left to extract.
-auto zipOfLargeTar( const Bit7zLibrary& lib ) -> buffer_t {
-    return zipOfTar( lib, largeTarItems() );
-}
-
 // Reasonable value: a passing test should take a second or so, while a regression never ends.
 constexpr auto kHangTimeout = std::chrono::seconds( 60 );
 
@@ -1042,21 +997,23 @@ TEST_CASE(
 ) {
     struct ReadResult {
         tstring firstItemPath;
+        std::uint64_t firstItemSize;
         std::uint64_t queueSize;
     };
+
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "nested" };
 
     const bool reopening = GENERATE( false, true );
 
     DYNAMIC_SECTION( ( reopening ? "Opening the nested archive again" : "Destroying the reader" ) ) {
         const auto result = runDetached( [ reopening ]( const Bit7zLibrary& lib ) -> ReadResult {
-            const auto zipBuffer = zipOfLargeTar( lib );
-            const BitArchiveReader parentArchive{ lib, zipBuffer, BitFormat::Zip };
+            const BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "large_nested.tar.zip" ), BitFormat::Zip };
 
             ReadResult readResult{};
             {
                 BitNestedArchiveReader nestedArchive{ lib, parentArchive, BitFormat::Tar };
-                // Note: raised to the smallest queue allowed, if that is bigger (checked below).
-                nestedArchive.setMaxMemoryUsage( kLargeItemSize / 2 );
+                // Note: this value is too small. Thus, the reader uses its minimum.
+                nestedArchive.setMaxMemoryUsage( 0 );
                 readResult.queueSize = nestedArchive.maxMemoryUsage();
                 if ( reopening ) {
                     // Reading a previous item's property afterward opens the nested archive again.
@@ -1064,11 +1021,14 @@ TEST_CASE(
                 }
                 // Reading only the first item's header leaves most of the parent archive's item to extract.
                 readResult.firstItemPath = nestedArchive.itemProperty( 0, BitProperty::Path ).getString();
+                readResult.firstItemSize = nestedArchive.itemProperty( 0, BitProperty::Size ).getUInt64();
             }
             return readResult;
         } );
         // A regression shows only if the data left to extract can't all fit in the queue, i.e., if an item can't.
-        REQUIRE( result.queueSize < kLargeItemSize );
+        REQUIRE( result.queueSize < result.firstItemSize );
         REQUIRE( result.firstItemPath == BIT7Z_STRING( "first.bin" ) );
     }
 }
+
+#endif // BIT7Z_TESTS_FILESYSTEM
