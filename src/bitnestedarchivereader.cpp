@@ -218,7 +218,7 @@ auto validateFormat( const BitInFormat& format ) -> const BitInFormat& {
 /* Detects reentrant calls into the same BitNestedArchiveReader instance (e.g., a user
  * FilterCallback/RenameCallback/ItemBufferCallback, or a FileCallback/ProgressCallback
  * registered on the object, calling back into it) while an operation is already in progress.
- * Reentering would make needReopen()/openSequentially() reinitialize the underlying sequential
+ * Reentering would make reopenIfNeeded()/openSequentially() reinitialize the underlying sequential
  * stream while mNestedArchive's own Extract()/Open() call is still active further up the stack. */
 class ReentrancyGuard {
     public:
@@ -288,7 +288,7 @@ auto BitNestedArchiveReader::archiveProperty( BitProperty property ) const -> Bi
 auto BitNestedArchiveReader::itemProperty( std::uint32_t index, BitProperty property ) const -> BitPropVariant {
     // kNoItemRead is reserved internally to mean "not positioned yet"; no real archive item can
     // ever legitimately sit at that index (see the Sentinels comment above), so reject it here
-    // before it can be mistaken by needReopen() for "already past it, no reopen needed".
+    // before it can be mistaken by reopenIfNeeded() for "already past it, no reopen needed".
     if ( index == kNoItemRead ) {
         throw BitException(
             "Cannot retrieve the property of the item at the index " + std::to_string( index ),
@@ -421,7 +421,7 @@ void BitNestedArchiveReader::openSequentially() const {
 }
 
 void BitNestedArchiveReader::reopenIfNeeded( std::uint32_t index ) const {
-    if ( needReopen( index ) ) {
+    if ( index < mLastReadItem ) {
         openSequentially();
     }
 
@@ -435,10 +435,6 @@ void BitNestedArchiveReader::runOperation( Operation&& operation, std::uint32_t 
     const ReentrancyGuard reentrancyGuard{ mOperationInProgress };
     reopenIfNeeded( index );
     std::forward< Operation >( operation )();
-}
-
-auto BitNestedArchiveReader::needReopen( std::uint32_t index ) const noexcept -> bool {
-    return index < mLastReadItem;
 }
 
 auto BitNestedArchiveReader::calculateItemsCount() const -> std::uint32_t {
