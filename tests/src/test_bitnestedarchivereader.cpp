@@ -20,18 +20,22 @@
 #include <bit7z/bitarchivereader.hpp>
 #include <bit7z/bitarchivewriter.hpp>
 #include <bit7z/biterror.hpp>
+#include <bit7z/bitexception.hpp>
 #include <bit7z/bitfilecompressor.hpp>
 #include <bit7z/bitnestedarchivereader.hpp>
 #include <bit7z/bittypes.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <functional>
 #include <future>
 #include <limits>
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -958,6 +962,17 @@ TEST_CASE(
 #ifdef BIT7Z_TESTS_FILESYSTEM
 
 namespace {
+// Returns the error code of the BitException that the operation throws, or an empty code if there is no exception.
+// Note: this is for code where assertions cannot run (e.g., in runDetached).
+auto errorCodeOf( const std::function< void() >& operation ) -> std::error_code {
+    try {
+        operation();
+    } catch ( const BitException& exception ) {
+        return exception.code();
+    }
+    return {};
+}
+
 // Reasonable value: a passing test should take a second or so, while a regression never ends.
 constexpr auto kHangTimeout = std::chrono::seconds( 60 );
 
@@ -985,7 +1000,87 @@ auto runDetached( Operation operation ) -> decltype( operation( std::declval< co
     return resultFuture.get();
 }
 
+struct InvalidArchiveRead {
+    std::error_code error;
+    std::uint64_t itemSize;
+    std::uint64_t parentProgress;
+    std::uint64_t queueSize;
+};
+
+/* Tests an item that is not an archive as an archive of the given format.
+ * Requires an invalid archive error before the parent archive extracts the whole item. */
+void requireEarlyInvalidArchiveError( const BitInFormat& format ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "nested" };
+
+    // Note: the detached thread can outlive this function. The reference to the format stays valid because the callers
+    // always use the global BitFormat constants.
+    const auto result = runDetached( [ &format ]( const Bit7zLibrary& lib ) -> InvalidArchiveRead {
+        BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "not_archive.zip" ), BitFormat::Zip };
+        InvalidArchiveRead readResult{};
+        readResult.itemSize = parentArchive.itemProperty( 0, BitProperty::Size ).getUInt64();
+
+        // Note: the extraction can use this variable until the end of the reader's destructor. Thus, it comes first.
+        std::atomic< std::uint64_t > parentProgress{ 0 };
+        parentArchive.setProgressCallback( [ &parentProgress ]( std::uint64_t progress ) -> bool {
+            parentProgress = progress;
+            return true;
+        } );
+
+        BitNestedArchiveReader nestedArchive{ lib, parentArchive, format };
+        // Note: this value is too small. Thus, the reader uses its minimum.
+        nestedArchive.setMaxMemoryUsage( 0 );
+
+        readResult.error = errorCodeOf( [ &nestedArchive ]() -> void { nestedArchive.test(); } );
+        readResult.queueSize = nestedArchive.maxMemoryUsage();
+        readResult.parentProgress = parentProgress;
+        return readResult;
+    } );
+    // Note: if the queue can hold the item, the parent archive can extract the whole item before the failure.
+    REQUIRE( result.queueSize < result.itemSize );
+    REQUIRE( result.error == BitFailureSource::InvalidArchive );
+    REQUIRE( result.parentProgress < result.itemSize );
+}
 } // namespace
+
+// NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE(
+    "BitNestedArchiveReader: Reading an item that is not an archive fails without extracting the whole item",
+    "[bitnestedarchivereader][threading]"
+) {
+    SECTION( "Testing it as a GZip archive" ) {
+        // Note: the GZip handler fails when it opens the data.
+        requireEarlyInvalidArchiveError( BitFormat::GZip );
+    }
+
+    SECTION( "Testing it as an XZ archive" ) {
+        // Note: the XZ handler does not check the data when it opens the data. It fails when it extracts the data.
+        requireEarlyInvalidArchiveError( BitFormat::Xz );
+    }
+}
+
+// NOLINTNEXTLINE(*-err58-cpp)
+TEST_CASE(
+    "BitNestedArchiveReader: Reading the nested archive reports its own failure "
+    "if it fails before reaching the end of the parent archive's corrupted item",
+    "[bitnestedarchivereader]"
+) {
+    // Note: the GZip archive fails near its start. The ZIP archive fails only at the item's end, on its CRC.
+    const Bit7zLibrary& lib = test::sevenzipLib();
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "corrupted" };
+    const BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "corrupted_nested.gz.zip" ), BitFormat::Zip };
+    REQUIRE_THROWS_CODE( parentArchive.test(), BitFailureSource::CRCError );
+
+    const BitNestedArchiveReader nestedArchive{ lib, parentArchive, BitFormat::GZip };
+
+    SECTION( "Testing it" ) {
+        REQUIRE_THROWS_CODE( nestedArchive.test(), BitFailureSource::DataError );
+    }
+
+    SECTION( "Extracting it" ) {
+        std::map< tstring, buffer_t > nestedItems;
+        REQUIRE_THROWS_CODE( nestedArchive.extractTo( nestedItems ), BitFailureSource::DataError );
+    }
+}
 
 /* Regression test: when a nested archive was only partially read (e.g., just an item's header), releasing it waited
  * indefinitely for the parent archive's extraction, blocked by a full queue that was no longer being read.
