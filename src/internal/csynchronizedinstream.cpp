@@ -88,6 +88,13 @@ auto CSynchronizedInStream::parentError() const -> std::exception_ptr {
     return mBufferQueue.reachedError();
 }
 
+void CSynchronizedInStream::awaitExtraction() {
+    // Note: if the extraction did not start, nothing marks the end of the data, and drain() waits forever.
+    if ( mExtractionStarted ) {
+        mBufferQueue.drain();
+    }
+}
+
 void CSynchronizedInStream::stopExtraction() noexcept {
     mBufferQueue.cancel();
 }

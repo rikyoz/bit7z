@@ -38,9 +38,27 @@ auto BufferQueue::pop() -> buffer_t {
     return value;
 }
 
+void BufferQueue::drain() {
+    std::unique_lock< std::mutex > lock( mMutex );
+    // Note: if the consumer canceled the queue, the queue stays canceled, so that push() continues to return false.
+    if ( mConsumerState == ConsumerState::Reading ) {
+        mConsumerState = ConsumerState::Discarding;
+    }
+    mQueue.clear();
+    mMemoryUsage = 0;
+    mFullCondition.notify_all();
+    mEmptyCondition.wait(
+        lock,
+        [ this ]() -> bool {
+            return mFinished;
+        }
+    );
+    mEndReached = true;
+}
+
 void BufferQueue::cancel() noexcept {
     const std::lock_guard< std::mutex > lock( mMutex );
-    mCanceled = true;
+    mConsumerState = ConsumerState::Canceled;
     mQueue.clear();
     mMemoryUsage = 0;
     mFullCondition.notify_all();
@@ -60,15 +78,20 @@ auto BufferQueue::push( buffer_t&& item ) -> bool {
         lock,
         [ this, &item ]() -> bool {
             // Do not wait if one of these conditions is true:
-            // - The consumer canceled the queue. The consumer will not pop more buffers to make space.
+            // - The consumer canceled or drains the queue. The consumer will not pop more buffers to make space.
             // - The queue is empty. The last condition is always false for a buffer with a size of mMaxMemoryUsage
             //   or more. Without this condition, push() waits forever for this buffer.
             // - The queue has space for the buffer.
-            return mCanceled || mQueue.empty() || mMemoryUsage + item.size() < mMaxMemoryUsage;
+            return mConsumerState != ConsumerState::Reading ||
+                   mQueue.empty() ||
+                   mMemoryUsage + item.size() < mMaxMemoryUsage;
         }
     );
-    if ( mCanceled ) {
+    if ( mConsumerState == ConsumerState::Canceled ) {
         return false;
+    }
+    if ( mConsumerState == ConsumerState::Discarding ) {
+        return true;
     }
     mMemoryUsage += item.size();
     mQueue.push_back( std::move( item ) );
@@ -84,7 +107,11 @@ void BufferQueue::notifyFinished( std::exception_ptr error ) {
 }
 
 auto BufferQueue::isCanceled() const noexcept -> bool {
-    return mCanceled;
+    return mConsumerState == ConsumerState::Canceled;
+}
+
+auto BufferQueue::isDiscarding() const noexcept -> bool {
+    return mConsumerState == ConsumerState::Discarding;
 }
 
 auto BufferQueue::empty() const -> bool {

@@ -23,6 +23,24 @@ using bit7z::BufferQueue;
 using bit7z::CSynchronizedOutStream;
 
 TEST_CASE(
+    "CSynchronizedOutStream: Writing discards the data once the consumer drained the queue",
+    "[csynchronizedoutstream]"
+) {
+    BufferQueue queue{ 1024 }; // NOLINT(*-magic-numbers)
+    queue.notifyFinished();
+    queue.drain();
+
+    CSynchronizedOutStream outStream{ queue };
+    const buffer_t data( 3, static_cast< byte_t >( 1 ) );
+    UInt32 processedSize = 0;
+
+    // Reported as written, as the extraction must go on to the end of the item, where the parent archive checks it.
+    REQUIRE( outStream.Write( data.data(), static_cast< UInt32 >( data.size() ), &processedSize ) == S_OK );
+    REQUIRE( processedSize == data.size() );
+    REQUIRE( queue.empty() );
+}
+
+TEST_CASE(
     "CSynchronizedOutStream: Writing stops the extraction once the queue was canceled",
     "[csynchronizedoutstream]"
 ) {

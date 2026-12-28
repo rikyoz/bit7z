@@ -54,6 +54,16 @@ class BufferQueue final {
         auto pop() -> buffer_t;
 
         /**
+         * @brief Discards the queued data and the data that the producer pushes after this call. Then drain() waits
+         *        for the end of the data. It is not necessary for the producer to copy the data that it pushes
+         *        (see isDiscarding).
+         *
+         * @note Call drain() only if a producer started. If not, nothing marks the end of the data, and drain() waits
+         *       forever.
+         */
+        void drain();
+
+        /**
          * @brief After this call, push() always returns false. If a push() call already waits for space, it returns
          *        false immediately.
          *
@@ -62,7 +72,7 @@ class BufferQueue final {
         void cancel() noexcept;
 
         /**
-         * @return null until pop() reaches the end of the data. After this, the exception from the producer
+         * @return null until pop() or drain() reaches the end of the data. After this, the exception from the producer
          *         (see notifyFinished), or null if there is no exception. This value does not change.
          */
         BIT7Z_NODISCARD auto reachedError() const -> std::exception_ptr;
@@ -73,7 +83,7 @@ class BufferQueue final {
          * @param item the buffer to add.
          *
          * @return true, or false if the consumer canceled the queue (see cancel). If false, push() does not add
-         *         the buffer.
+         *         the buffer. If the consumer drains the queue (see drain), push() discards the buffer.
          */
         BIT7Z_NODISCARD auto push( buffer_t&& item ) -> bool;
 
@@ -90,11 +100,28 @@ class BufferQueue final {
         BIT7Z_NODISCARD auto isCanceled() const noexcept -> bool;
 
         /**
+         * @return true if the consumer drains the queue (see drain). In this condition, the queue discards all
+         *         the data that the producer pushes.
+         */
+        BIT7Z_NODISCARD auto isDiscarding() const noexcept -> bool;
+
+        /**
          * @return true if the queue contains no buffers.
          */
         auto empty() const -> bool;
 
     private:
+        /**
+         * @brief What the consumer does with the rest of the data. The state changes in one direction only: from
+         *        Reading to Discarding (see drain) or to Canceled (see cancel), and from Discarding to Canceled.
+         *        drain() does not change the state from Canceled to Discarding.
+         */
+        enum struct ConsumerState : std::uint8_t {
+            Reading,
+            Discarding,
+            Canceled
+        };
+
         std::deque< buffer_t > mQueue;
         mutable std::mutex mMutex;
         std::condition_variable mEmptyCondition;
@@ -104,8 +131,8 @@ class BufferQueue final {
         std::size_t mMemoryUsage;
         std::uint64_t mMaxMemoryUsage;
         // Note: change this value only while mMutex is locked. If not, push() can start to wait after the change,
-        // and wait forever. The value is atomic, so that isCanceled() does not lock mMutex.
-        std::atomic_bool mCanceled{ false };
+        // and wait forever. The value is atomic, so that isCanceled() and isDiscarding() do not lock mMutex.
+        std::atomic< ConsumerState > mConsumerState{ ConsumerState::Reading };
         // Note: mMutex protects the members below.
         std::exception_ptr mError;
         bool mFinished{ false };

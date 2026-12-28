@@ -370,25 +370,25 @@ auto BitNestedArchiveReader::items() const -> std::vector< BitArchiveItemInfo > 
 }
 
 void BitNestedArchiveReader::extractTo( const tstring& outDir ) const {
-    runOperation( [ this, &outDir ]() -> void {
+    runExtraction( [ this, &outDir ]() -> void {
         mNestedArchive.extractTo( outDir );
     } );
 }
 
 void BitNestedArchiveReader::extractTo( const tstring& outDir, FilterCallback filterCallback ) const {
-    runOperation( [ this, &outDir, &filterCallback ]() -> void {
+    runExtraction( [ this, &outDir, &filterCallback ]() -> void {
         mNestedArchive.extractTo( outDir, std::move( filterCallback ) );
     } );
 }
 
 void BitNestedArchiveReader::extractTo( const tstring& outDir, RenameCallback renameCallback ) const {
-    runOperation( [ this, &outDir, &renameCallback ]() -> void {
+    runExtraction( [ this, &outDir, &renameCallback ]() -> void {
         mNestedArchive.extractTo( outDir, std::move( renameCallback ) );
     } );
 }
 
 void BitNestedArchiveReader::extractTo( std::map< tstring, buffer_t >& outMap ) const {
-    runOperation( [ this, &outMap ]() -> void {
+    runExtraction( [ this, &outMap ]() -> void {
         mNestedArchive.extractTo( outMap );
     } );
 }
@@ -399,13 +399,13 @@ void BitNestedArchiveReader::extractTo( ItemBufferCallback callback, FilterCallb
     // buffers), an empty FilterCallback is a valid "extract every item, skip none" default.
     requireCallbackForExtraction( callback );
 
-    runOperation( [ this, &callback, &filterCallback ]() -> void {
+    runExtraction( [ this, &callback, &filterCallback ]() -> void {
         mNestedArchive.extractTo( std::move( callback ), std::move( filterCallback ) );
     } );
 }
 
 void BitNestedArchiveReader::test() const {
-    runOperation( [ this ]() -> void {
+    runExtraction( [ this ]() -> void {
         mNestedArchive.test();
     } );
 }
@@ -487,6 +487,16 @@ void BitNestedArchiveReader::runOperation( Operation&& operation, std::uint32_t 
     }
     // Note: after a failed read, a format handler can report success, as if the archive ended there.
     rethrowParentError();
+}
+
+template< typename Operation >
+void BitNestedArchiveReader::runExtraction( Operation&& operation ) const {
+    runOperation( [ this, &operation ]() -> void {
+        std::forward< Operation >( operation )();
+        // Note: the format handler can stop before the end of the item (e.g., at the end-of-archive blocks of TAR),
+        // but the parent archive checks the item (e.g., its CRC) only at its end.
+        mParentStream->awaitExtraction();
+    } );
 }
 
 auto BitNestedArchiveReader::calculateItemsCount() const -> std::uint32_t {

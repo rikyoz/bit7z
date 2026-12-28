@@ -40,6 +40,15 @@ STDMETHODIMP CSynchronizedOutStream::Write( const void* data, UInt32 size, UInt3
         return E_ABORT;
     }
 
+    if ( mBufferQueue.isDiscarding() ) {
+        // The consumer drains the queue (see BufferQueue::drain) and does not use the data. The write must succeed,
+        // because the parent archive checks the item (e.g., its CRC) only at its end.
+        if ( processedSize != nullptr ) {
+            *processedSize = size;
+        }
+        return S_OK;
+    }
+
     const auto data_size = cpp26::saturating_cast< buffer_t::difference_type >( size );
     const auto* data_start = static_cast< const byte_t* >( data ); //-V2571
     const auto* data_end = std::next( data_start, data_size );

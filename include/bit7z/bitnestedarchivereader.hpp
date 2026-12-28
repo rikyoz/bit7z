@@ -45,7 +45,8 @@ class CSynchronizedInStream;
  * operation that reads the item up to this failure throws the exception of the parent archive, unchanged. An
  * operation that stops before this failure does not report it (e.g., reading the metadata of the first item needs
  * only the start of the nested archive).
- * This includes extractTo() and test(), if the format handler stops before the end of the item (e.g., SWF files).
+ * extractTo() and test() read the item up to its end, because the parent archive checks the item (e.g., its CRC)
+ * only there. If this check fails, discard the extracted files.
  *
  * @note The parent archive must not be used while a BitNestedArchiveReader of it exists: it may still be
  * extracting the nested archive's item in the background. Destroying the reader stops that extraction and waits
@@ -273,6 +274,10 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
         // archive's failure.
         template< typename Operation >
         void runOperation( Operation&& operation, std::uint32_t index = 0 ) const;
+
+        // Runs operation as runOperation does, and then awaits the end of the parent archive's extraction.
+        template< typename Operation >
+        void runExtraction( Operation&& operation ) const;
 
         BIT7Z_NODISCARD
         auto calculateItemsCount() const -> std::uint32_t;

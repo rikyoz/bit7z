@@ -285,3 +285,93 @@ TEST_CASE( "BufferQueue: a clean end of the data reports no error", "[bufferqueu
     REQUIRE( queue.pop().empty() );
     REQUIRE( queue.reachedError() == nullptr );
 }
+
+TEST_CASE( "BufferQueue: drain discards the data up to its end", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+    REQUIRE( queue.push( buffer_t( 3, static_cast< byte_t >( 1 ) ) ) );
+    REQUIRE( queue.push( buffer_t( 2, static_cast< byte_t >( 2 ) ) ) );
+    queue.notifyFinished( std::make_exception_ptr( std::runtime_error{ "extraction failed" } ) );
+
+    queue.drain();
+
+    REQUIRE( queue.empty() );
+    REQUIRE( queue.reachedError() != nullptr ); // Draining reaches the end of the data, and the error it ends with.
+}
+
+TEST_CASE( "BufferQueue: push discards the data once the consumer drained the queue", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+    REQUIRE( queue.push( buffer_t( 3, static_cast< byte_t >( 1 ) ) ) );
+    queue.notifyFinished();
+    queue.drain();
+
+    /* A producer pushing while the consumer drains (here, afterward, for simplicity): the data is accepted, as the
+     * producer must go on to the end of the data, but not queued, as nobody would pop it. */
+    REQUIRE( queue.push( buffer_t( 2, static_cast< byte_t >( 2 ) ) ) );
+    REQUIRE( queue.empty() );
+}
+
+TEST_CASE( "BufferQueue: draining a canceled queue keeps it canceled", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+    queue.cancel();
+    queue.notifyFinished(); // So that drain does not wait.
+
+    queue.drain();
+
+    // The producer still stops, rather than going on to the end of the data.
+    REQUIRE( queue.isCanceled() );
+    REQUIRE_FALSE( queue.isDiscarding() );
+    REQUIRE_FALSE( queue.push( buffer_t( 1, static_cast< byte_t >( 0 ) ) ) );
+}
+
+TEST_CASE( "BufferQueue: canceling a drained queue makes push give up", "[bufferqueue]" ) {
+    BufferQueue queue{ 1024 };
+    queue.notifyFinished();
+    queue.drain();
+    REQUIRE( queue.isDiscarding() );
+
+    queue.cancel();
+
+    REQUIRE( queue.isCanceled() );
+    REQUIRE_FALSE( queue.isDiscarding() );
+    REQUIRE_FALSE( queue.push( buffer_t( 1, static_cast< byte_t >( 0 ) ) ) );
+}
+
+TEST_CASE( "BufferQueue: drain wakes a push waiting for room", "[bufferqueue][threading]" ) {
+    // See the rationale in the "notifyFinished wakes a pop" test above for why the queue is heap-allocated.
+    auto queue = std::make_unique< BufferQueue >( 10 ); // NOLINT(*-magic-numbers)
+    // 9 of 10 bytes used; queue is non-empty.
+    REQUIRE( queue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ) ); // NOLINT(*-magic-numbers)
+
+    auto pushedPromise = std::make_shared< std::promise< bool > >();
+    auto pushedFuture = pushedPromise->get_future();
+    std::thread producer( [ rawQueue = queue.get(), pushedPromise ]() -> void { // NOSONAR
+        // Would bring usage to 18 > 10: must wait, until the consumer drains the queue.
+        const bool pushed = rawQueue->push( buffer_t( 9, static_cast< byte_t >( 0 ) ) ); // NOLINT(*-magic-numbers)
+        rawQueue->notifyFinished();
+        pushedPromise->set_value( pushed );
+    } );
+    // See the rationale in the "notifyFinished wakes a pop" test above.
+    producer.detach(); // NOSONAR
+
+    REQUIRE( pushedFuture.wait_for( std::chrono::milliseconds( 300 ) ) == std::future_status::timeout );
+
+    auto drainedPromise = std::make_shared< std::promise< void > >();
+    auto drainedFuture = drainedPromise->get_future();
+    std::thread consumer( [ rawQueue = queue.get(), drainedPromise ]() -> void { // NOSONAR
+        rawQueue->drain();
+        drainedPromise->set_value();
+    } );
+    // See the rationale in the "notifyFinished wakes a pop" test above.
+    consumer.detach(); // NOSONAR
+
+    const auto pushedStatus = pushedFuture.wait_for( kWaitTimeout );
+    const auto drainedStatus = drainedFuture.wait_for( kWaitTimeout );
+    if ( pushedStatus != std::future_status::ready || drainedStatus != std::future_status::ready ) {
+        // See the rationale in the "push waits while the queue already holds data" test above.
+        queue.release(); // NOLINT(*-unused-return-value)
+    }
+    REQUIRE( pushedStatus == std::future_status::ready );
+    REQUIRE( drainedStatus == std::future_status::ready );
+    REQUIRE( pushedFuture.get() ); // Accepted, as the producer must go on to the end of the data.
+    REQUIRE( queue->empty() );
+}

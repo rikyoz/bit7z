@@ -51,6 +51,12 @@ class CSynchronizedInStream final : public ISequentialInStream, public CMyUnknow
         BIT7Z_NODISCARD auto parentError() const -> std::exception_ptr;
 
         /**
+         * @brief Discards the rest of the data, and waits for the end of the extraction. If the extraction did not
+         *        start, it returns immediately.
+         */
+        void awaitExtraction();
+
+        /**
          * @brief Stops the extraction at its next write or progress report, but does not wait for its end.
          */
         void stopExtraction() noexcept;
