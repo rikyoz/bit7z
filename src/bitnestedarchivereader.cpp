@@ -16,6 +16,7 @@
 #include "bitexception.hpp"
 #include "internal/csynchronizedinstream.hpp"
 #include "internal/exceptionutil.hpp"
+#include "internal/openerror.hpp"
 #include <internal/util.hpp>
 
 #ifdef _WIN32
@@ -454,6 +455,22 @@ void BitNestedArchiveReader::stopParentExtraction() const noexcept {
     }
 }
 
+void BitNestedArchiveReader::throwIfUnrecognized() const {
+    /* Note: if the data is not a TAR archive, the TAR handler does not fail: it reports an error in the headers, and an
+     * archive with a size of zero and no items. The other handlers that can read sequentially fail by themselves. */
+    if ( format() != BitFormat::Tar ) {
+        return;
+    }
+    const auto errorFlags = mNestedArchive.archiveProperty( BitProperty::ErrorFlags );
+    if ( errorFlags.isEmpty() || errorFlags.getUInt64() == 0 ) {
+        return;
+    }
+    const auto physicalSize = mNestedArchive.archiveProperty( BitProperty::PhySize );
+    if ( !physicalSize.isEmpty() && physicalSize.getUInt64() == 0 ) {
+        throw BitException( "Could not open the nested archive", make_error_code( OpenError::IsNotArc ) );
+    }
+}
+
 void BitNestedArchiveReader::handleReadFailure() const {
     /* Note: the stream gives the failure of the parent archive to the format handler only as an HRESULT. Thus, if the
      * nested archive was read up to that failure, the failure of the parent archive is the one to report. */
@@ -492,7 +509,17 @@ void BitNestedArchiveReader::runOperation( Operation&& operation, std::uint32_t 
 template< typename Operation >
 void BitNestedArchiveReader::runExtraction( Operation&& operation ) const {
     runOperation( [ this, &operation ]() -> void {
-        std::forward< Operation >( operation )();
+        try {
+            std::forward< Operation >( operation )();
+        } catch ( const BitException& exception ) {
+            if ( exception.code() == BitError::NoMatchingItems ) {
+                // Note: if the data is not an archive, there are no items to match, and this is the failure to report.
+                throwIfUnrecognized();
+            }
+            throw;
+        }
+        // Note: this check is first, because awaitExtraction() waits until all the data is extracted.
+        throwIfUnrecognized();
         // Note: the format handler can stop before the end of the item (e.g., at the end-of-archive blocks of TAR),
         // but the parent archive checks the item (e.g., its CRC) only at its end.
         mParentStream->awaitExtraction();

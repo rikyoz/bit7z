@@ -1007,14 +1007,16 @@ struct InvalidArchiveRead {
     std::uint64_t queueSize;
 };
 
-/* Tests an item that is not an archive as an archive of the given format.
+using NestedArchiveOperation = std::function< void( const BitNestedArchiveReader& ) >;
+
+/* Reads, with the given format and operation, an item that is not an archive.
  * Requires an invalid archive error before the parent archive extracts the whole item. */
-void requireEarlyInvalidArchiveError( const BitInFormat& format ) {
+void requireEarlyInvalidArchiveError( const BitInFormat& format, const NestedArchiveOperation& operation ) {
     const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "nested" };
 
     // Note: the detached thread can outlive this function. The reference to the format stays valid because the callers
     // always use the global BitFormat constants.
-    const auto result = runDetached( [ &format ]( const Bit7zLibrary& lib ) -> InvalidArchiveRead {
+    const auto result = runDetached( [ &format, operation ]( const Bit7zLibrary& lib ) -> InvalidArchiveRead {
         BitArchiveReader parentArchive{ lib, BIT7Z_STRING( "not_archive.zip" ), BitFormat::Zip };
         InvalidArchiveRead readResult{};
         readResult.itemSize = parentArchive.itemProperty( 0, BitProperty::Size ).getUInt64();
@@ -1030,7 +1032,9 @@ void requireEarlyInvalidArchiveError( const BitInFormat& format ) {
         // Note: this value is too small. Thus, the reader uses its minimum.
         nestedArchive.setMaxMemoryUsage( 0 );
 
-        readResult.error = errorCodeOf( [ &nestedArchive ]() -> void { nestedArchive.test(); } );
+        readResult.error = errorCodeOf( [ &nestedArchive, &operation ]() -> void {
+            operation( nestedArchive );
+        } );
         readResult.queueSize = nestedArchive.maxMemoryUsage();
         readResult.parentProgress = parentProgress;
         return readResult;
@@ -1047,14 +1051,41 @@ TEST_CASE(
     "BitNestedArchiveReader: Reading an item that is not an archive fails without extracting the whole item",
     "[bitnestedarchivereader][threading]"
 ) {
+    const auto testArchive = []( const BitNestedArchiveReader& nestedArchive ) -> void {
+        nestedArchive.test();
+    };
+
+    // Note: the TAR handler does not fail. It finds no items, and reports an error in the headers.
+    SECTION( "Testing it as a TAR archive" ) {
+        requireEarlyInvalidArchiveError( BitFormat::Tar, testArchive );
+    }
+
+    SECTION( "Extracting it as a TAR archive" ) {
+        requireEarlyInvalidArchiveError( BitFormat::Tar, []( const BitNestedArchiveReader& nestedArchive ) -> void {
+            std::map< tstring, buffer_t > nestedItems;
+            nestedArchive.extractTo( nestedItems );
+        } );
+    }
+
+    SECTION( "Extracting it as a TAR archive with a filter" ) {
+        // Note: without items, no item matches the filter, but this is not the cause of the failure.
+        requireEarlyInvalidArchiveError( BitFormat::Tar, []( const BitNestedArchiveReader& nestedArchive ) -> void {
+            buffer_t content;
+            nestedArchive.extractTo(
+                [ &content ]( const BitArchiveItem&, const tstring& ) -> buffer_t& { return content; },
+                []( const BitArchiveItem& ) -> FilterResult { return FilterResult::ProcessItem; }
+            );
+        } );
+    }
+
     SECTION( "Testing it as a GZip archive" ) {
         // Note: the GZip handler fails when it opens the data.
-        requireEarlyInvalidArchiveError( BitFormat::GZip );
+        requireEarlyInvalidArchiveError( BitFormat::GZip, testArchive );
     }
 
     SECTION( "Testing it as an XZ archive" ) {
         // Note: the XZ handler does not check the data when it opens the data. It fails when it extracts the data.
-        requireEarlyInvalidArchiveError( BitFormat::Xz );
+        requireEarlyInvalidArchiveError( BitFormat::Xz, testArchive );
     }
 }
 

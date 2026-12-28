@@ -264,6 +264,9 @@ class BitNestedArchiveReader final : public BitAbstractArchiveOpener {
 
         void stopParentExtraction() const noexcept;
 
+        // Throws if the nested archive was read as a TAR archive, but it is not one.
+        void throwIfUnrecognized() const;
+
         // Handles a failure of the nested archive. If the nested archive was read up to the parent archive's failure,
         // rethrows the parent archive's failure. If not, stops the parent archive's extraction.
         void handleReadFailure() const;
