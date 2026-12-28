@@ -65,6 +65,8 @@ class CSynchronizedInStream final : public ISequentialInStream, public CMyUnknow
         MY_UNKNOWN_IMP1( ISequentialInStream ); //-V2507 //-V2511 //-V835 //-V3504
 
     private:
+        void startExtraction() noexcept;
+
         void extractParentArchive() noexcept;
 
         BufferQueue mBufferQueue;

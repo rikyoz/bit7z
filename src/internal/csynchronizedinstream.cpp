@@ -10,11 +10,13 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+#include "bitexception.hpp"
 #include "internal/csynchronizedinstream.hpp"
 #include "internal/extractcallback.hpp"
 
 #include <algorithm> // For std::copy_n
 #include <exception>
+#include <system_error>
 #include <utility> // For std::move
 
 #if defined( _MSC_VER ) && _MSC_VER <= 1900 && !defined( _SCL_SECURE_NO_WARNINGS )
@@ -58,7 +60,7 @@ STDMETHODIMP CSynchronizedInStream::Read( void* data, UInt32 size, UInt32* proce
 
     if ( !mExtractionStarted ) {
         mExtractionStarted = true;
-        mExtractorThread = std::thread( &CSynchronizedInStream::extractParentArchive, this );
+        startExtraction();
     }
 
     if ( mCurrentReadPosition == mReadBuffer.end() ) {
@@ -97,6 +99,22 @@ void CSynchronizedInStream::awaitExtraction() {
 
 void CSynchronizedInStream::stopExtraction() noexcept {
     mBufferQueue.cancel();
+}
+
+void CSynchronizedInStream::startExtraction() noexcept {
+    // Note: if the thread does not start, nothing else marks the end of the data, and the consumer waits forever.
+    try {
+        mExtractorThread = std::thread( &CSynchronizedInStream::extractParentArchive, this );
+    } catch ( const std::system_error& error ) {
+        // E.g., the system does not have the resources for a new thread.
+        mBufferQueue.notifyFinished(
+            std::make_exception_ptr(
+                BitException( "Could not start the extraction of the parent archive", error.code() )
+            )
+        );
+    } catch ( ... ) {
+        mBufferQueue.notifyFinished( std::current_exception() );
+    }
 }
 
 void CSynchronizedInStream::extractParentArchive() noexcept {

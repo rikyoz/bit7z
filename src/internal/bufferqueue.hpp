@@ -58,7 +58,7 @@ class BufferQueue final {
          *        for the end of the data. It is not necessary for the producer to copy the data that it pushes
          *        (see isDiscarding).
          *
-         * @note Call drain() only if a producer started. If not, nothing marks the end of the data, and drain() waits
+         * @note Call drain() only if notifyFinished() was called, or if a producer will call it. If not, drain() waits
          *       forever.
          */
         void drain();
