@@ -32,8 +32,7 @@ CSynchronizedInStream::CSynchronizedInStream(
 ) : mBufferQueue{ maxMemoryUsage },
     mParentArchive{ parentArchive },
     mIndex{ index },
-    mExtractionStarted{ false },
-    mExtractionFinished{ false } {
+    mExtractionStarted{ false } {
     mCurrentReadPosition = mReadBuffer.begin();
 }
 

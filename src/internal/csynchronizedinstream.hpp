@@ -75,7 +75,6 @@ class CSynchronizedInStream final : public ISequentialInStream, public CMyUnknow
 
         std::thread mExtractorThread;
         std::atomic_bool mExtractionStarted;
-        std::atomic_bool mExtractionFinished;
 
         buffer_t mReadBuffer;
         buffer_t::iterator mCurrentReadPosition;
