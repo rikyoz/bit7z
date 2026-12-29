@@ -116,7 +116,8 @@ auto FileExtractCallback::getOutStream( const BitArchiveItem& item, ISequentialO
 
         std::error_code error;
 
-        if ( fs::exists( mFilePathOnDisk, error ) ) {
+        // Note: fs::exists( path ) follows the symbolic links, thus it does not find the dangling ones.
+        if ( fs::exists( fs::symlink_status( mFilePathOnDisk, error ) ) ) {
             const OverwriteMode overwriteMode = mHandler.overwriteMode();
 
             switch ( overwriteMode ) {

@@ -1659,6 +1659,57 @@ TEMPLATE_TEST_CASE(
     }
 }
 
+TEST_CASE( "BitInputArchive: Extracting over a symbolic link respects the overwrite mode", "[bitinputarchive]" ) {
+    const TestDirectory testDir{ fs::path{ test_archives_dir } / "extraction" / "single_file" };
+    BitArchiveReader info{ test::sevenzipLib(), BIT7Z_STRING( "clouds.jpg.7z" ), BitFormat::SevenZip };
+
+    const auto targetExists = GENERATE( true, false );
+
+    DYNAMIC_SECTION( "Link to " << ( targetExists ? "an existing" : "a missing" ) << " file" ) {
+        const TempTestDirectory testOutDir{ "test_bitinputarchive" };
+        const fs::path outputFile{ clouds.name };
+        const fs::path targetFile{ italy.name };
+
+        std::error_code linkError;
+        fs::create_symlink( targetFile, outputFile, linkError );
+        if ( linkError ) {
+            SUCCEED( "Skipping: cannot create symlinks in this environment" );
+            return;
+        }
+
+        if ( targetExists ) {
+            fs::copy_file( fs::path{ test_filesystem_dir } / italy.name, targetFile );
+        }
+
+        SECTION( "OverwriteMode::None" ) {
+            info.setOverwriteMode( OverwriteMode::None );
+            REQUIRE_THROWS_CODE( info.extractTo( testOutDir ), std::errc::operation_canceled );
+            REQUIRE( fs::is_symlink( outputFile ) );
+        }
+
+        SECTION( "OverwriteMode::Overwrite" ) {
+            info.setOverwriteMode( OverwriteMode::Overwrite );
+            REQUIRE_NOTHROW( info.extractTo( testOutDir ) );
+            REQUIRE_FALSE( fs::is_symlink( outputFile ) );
+            REQUIRE( crc32( loadFile( outputFile ) ) == clouds.crc32 );
+        }
+
+        SECTION( "OverwriteMode::Skip" ) {
+            info.setOverwriteMode( OverwriteMode::Skip );
+            REQUIRE_NOTHROW( info.extractTo( testOutDir ) );
+            REQUIRE( fs::is_symlink( outputFile ) );
+        }
+
+        // The extraction must never write through the link.
+        REQUIRE( fs::exists( targetFile ) == targetExists );
+        if ( targetExists ) {
+            REQUIRE( crc32( loadFile( targetFile ) ) == italy.crc32 );
+            REQUIRE( fs::remove( targetFile ) );
+        }
+        REQUIRE( fs::remove( outputFile ) );
+    }
+}
+
 #ifdef _WIN32
 namespace {
 auto get_file_time( const fs::path& filePath, FILETIME& creation, FILETIME& access, FILETIME& modified ) -> bool {
